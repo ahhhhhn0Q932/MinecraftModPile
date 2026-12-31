@@ -112,6 +112,15 @@ public final class OoxCommands {
                         ctx.getSource().sendFeedback(Text.literal("[OOX] 已触发重新扫描/预测"));
                         return 1;
                     }))
+                    .then(ClientCommandManager.literal("config").executes(ctx -> {
+                        net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
+                        if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("cloth-config2")) {
+                            mc.setScreen(dev.oox.compat.OoxClothScreen.build(mc.currentScreen));
+                        } else {
+                            mc.setScreen(new dev.oox.compat.OoxFallbackScreen(mc.currentScreen));
+                        }
+                        return 1;
+                    }))
                     .then(ClientCommandManager.literal("hud").executes(ctx -> {
                         OoxConfig c = OreOutlineXray.config();
                         c.showHud = !c.showHud;

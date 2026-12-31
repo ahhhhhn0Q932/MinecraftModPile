@@ -59,7 +59,9 @@ public class OreOutlineXray implements ClientModInitializer {
             handleKey(client);
             tickSession(client);
             if (active && config.enabled) {
-                scanner.tick(client, config.minY, config.maxY);
+                int vmin = config.verticalRangeEnabled ? config.minY : -64;
+                int vmax = config.verticalRangeEnabled ? config.maxY : 319;
+                scanner.tick(client, vmin, vmax);
                 predictor.tick(client, config.predictRadiusChunks);
             }
         });
@@ -86,14 +88,16 @@ public class OreOutlineXray implements ClientModInitializer {
             if (config == null || !config.enabled || !active) return;
             if (ctx.world() == null) return;
             boolean[] enabledKinds = enabledKinds();
+            int vmin = config.verticalRangeEnabled ? config.minY : -64;
+            int vmax = config.verticalRangeEnabled ? config.maxY : 319;
             overlay.render(ctx,
                     (chunkPos, cx, cz) -> resolveChunk(chunkPos, cx, cz),
                     overlayVersion,
                     config.showRadiusChunks,
                     config.fillOpacity,
                     config.lineThickness,
-                    "OUTLINE".equals(config.outlineStyle),
-                    config.minY, config.maxY, enabledKinds);
+                    !"PER_BLOCK".equals(config.outlineStyle),
+                    vmin, vmax, enabledKinds);
         });
 
         HudRenderCallback.EVENT.register((drawContext, tickDelta) -> {
@@ -146,7 +150,8 @@ public class OreOutlineXray implements ClientModInitializer {
         scanner.clear();
         predictor.clear();
         if (config.mode.equals("SCAN") || config.mode.equals("HYBRID")) {
-            scanner.rescanAround(client, config.minY, config.maxY);
+            scanner.rescanAround(client, config.verticalRangeEnabled ? config.minY : -64,
+                        config.verticalRangeEnabled ? config.maxY : 319);
         }
         if (config.mode.equals("SEED") || config.mode.equals("HYBRID")) {
             int pcx = client.player.getBlockX() >> 4;

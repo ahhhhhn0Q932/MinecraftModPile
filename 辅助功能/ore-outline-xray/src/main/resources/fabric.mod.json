@@ -4,10 +4,17 @@
   "version": "${version}",
   "name": "OreOutline Xray",
   "description": "High-performance ore xray with one-key toggle: real chunk scanning plus world-seed based ore prediction, Sodium compatible.",
-  "authors": ["ahhhhhn0Q932"],
+  "authors": [
+    "ahhhhhn0Q932"
+  ],
   "environment": "client",
   "entrypoints": {
-    "client": ["dev.oox.OreOutlineXray"]
+    "client": [
+      "dev.oox.OreOutlineXray"
+    ],
+    "modmenu": [
+      "dev.oox.compat.OoxModMenu"
+    ]
   },
   "mixins": [
     {
@@ -20,5 +27,9 @@
     "minecraft": "~1.20.1",
     "java": ">=17",
     "fabric-api": "*"
+  },
+  "suggests": {
+    "modmenu": "*",
+    "cloth-config2": "*"
   }
 }

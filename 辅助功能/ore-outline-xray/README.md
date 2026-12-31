@@ -20,6 +20,12 @@
 - Fabric `WorldRenderEvents.LAST` 自绘：每方块四棱柱描边 + 低透明填充，**关闭深度测试隔墙可见**。
 - 按区块合并 VBO、视锥剔除、远离自动释放显存；只用原版 `position_color` 着色器，不注入 Sodium、不改方块透明度，未装 Sodium 也能跑。
 
+## ModMenu 图形设置
+装了 **ModMenu**（建议 ≥7.2.2）后在「模组」列表里找到 OreOutline Xray → **设置**，即可打开图形界面：
+- 装了 **Cloth Config**（11.1+）：完整图形设置，分「通用 / 范围 / 渲染 / 种子 / 矿种」五个页签（开关、模式下拉、半径滑条、线宽/不透明度、手动种子输入、10 种矿单独开关），保存即生效并写入 `config/ore_outline_xray.json`。
+- 没装 Cloth Config：仍有一个回退小窗口可直接开关，其余设置继续用命令。
+- 游戏内输入 `/oox config` 也可直接打开设置界面。
+
 ## 命令（/oox）
 | 命令 | 作用 |
 |---|---|
@@ -31,6 +37,7 @@
 | `/oox fill <0-100>` | 填充透明度（%） |
 | `/oox rescan` | 重新扫描/预测 |
 | `/oox hud` | 切换左上角 HUD |
+| `/oox config` | 直接打开图形设置界面（需装 ModMenu；Cloth 可选） |
 
 ## 已知限制（诚实声明）
 - 种子预测**不模拟洞穴雕刻**，故 `discard_on_air_exposure=1` 的矿（埋藏钻石、埋藏青金石等）在洞穴附近与实际可能有出入；远古残骸走 `scattered_ore` 单独模拟。
@@ -43,7 +50,7 @@
 GRADLE_USER_HOME=<缓存目录> gradle build
 # 产物：build/libs/ore-outline-xray-0.1.0.jar
 ```
-依赖：JDK 17、Fabric Loom 1.7.4、fabric-api（运行时）。
+依赖：JDK 17、Fabric Loom 1.7.4、fabric-api（运行时必装）。ModMenu 与 Cloth Config 在 `fabric.mod.json` 中声明为 `suggests`（可选），编译期仅 `modCompileOnly` 引用。
 
 ## 安装
 把 `build/libs/ore-outline-xray-0.1.0.jar` 放进 `.minecraft/mods/`，需要 Fabric Loader ≥0.15 与 Fabric API。
