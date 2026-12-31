@@ -1,0 +1,16 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.oox.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "client": [
+    "WorldChunkMixin",
+    "ChunkGeneratorAccessor",
+    "CountPlacementModifierAccessor",
+    "HeightRangePlacementModifierAccessor",
+    "RarityFilterPlacementModifierAccessor"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

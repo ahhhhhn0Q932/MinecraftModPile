@@ -1,0 +1,76 @@
+package dev.oox.config;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+public final class OoxConfig {
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+
+    public boolean enabled = false;
+    /** SCAN = 传统扫描，SEED = 种子预测，HYBRID = 混合 */
+    public String mode = "HYBRID";
+    public int scanRadiusChunks = 4;
+    public int predictRadiusChunks = 6;
+    public int showRadiusChunks = 8;
+    public boolean verticalRangeEnabled = false;
+    public int minY = -64;
+    public int maxY = 320;
+    /** PER_BLOCK = 逐块细线框，CHUNK_OUTLINE = 仅区块级外轮廓 */
+    public String outlineStyle = "PER_BLOCK";
+    public float lineThickness = 0.045f;
+    public float fillOpacity = 0.15f;
+    public boolean antiXrayAssist = false;
+    public String manualSeed = "";
+    public boolean autoQuerySeedOnServer = false;
+    public boolean autoSeedSelfCheck = true;
+    public boolean showHud = true;
+    public Map<String, Boolean> enabledOres = new LinkedHashMap<>();
+
+    private transient Path file;
+
+    public static OoxConfig load(Path path) {
+        OoxConfig cfg = new OoxConfig();
+        cfg.file = path;
+        try {
+            if (Files.exists(path)) {
+                OoxConfig parsed = GSON.fromJson(Files.readString(path, StandardCharsets.UTF_8), OoxConfig.class);
+                if (parsed != null) {
+                    parsed.file = path;
+                    if (parsed.enabledOres != null) parsed.enabledOres.forEach(cfg::putOre);
+                    return parsed;
+                }
+            }
+        } catch (Exception e) {
+            // 配置损坏时回退默认值，不阻断游戏启动
+        }
+        cfg.save();
+        return cfg;
+    }
+
+    private void putOre(String k, Boolean v) { if (v != null) enabledOres.put(k, v); }
+
+    public boolean isOreEnabled(String id) {
+        Boolean b = enabledOres.get(id);
+        return b == null || b;
+    }
+
+    public void setOreEnabled(String id, boolean on) {
+        enabledOres.put(id, on);
+    }
+
+    public void save() {
+        if (file == null) return;
+        try {
+            if (file.getParent() != null) Files.createDirectories(file.getParent());
+            Files.writeString(file, GSON.toJson(this), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            // 静默失败，避免破坏游戏流程
+        }
+    }
+}

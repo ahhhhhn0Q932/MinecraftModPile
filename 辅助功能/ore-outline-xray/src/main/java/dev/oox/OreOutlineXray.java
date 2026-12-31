@@ -1,0 +1,348 @@
+package dev.oox;
+
+import dev.oox.command.OoxCommands;
+import dev.oox.config.OoxConfig;
+import dev.oox.data.ChunkOreData;
+import dev.oox.data.OreKind;
+import dev.oox.data.TombstoneTracker;
+import dev.oox.keybind.OoxKeybinds;
+import dev.oox.render.OreOverlayRenderer;
+import dev.oox.scan.ScanCoordinator;
+import dev.oox.seed.PredictionCoordinator;
+import dev.oox.seed.SeedContextResolver;
+import dev.oox.seed.SeedOrePredictor;
+import java.nio.file.Path;
+import java.util.EnumMap;
+import java.util.List;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import net.minecraft.block.Block;
+import net.minecraft.block.BlockState;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.text.Text;
+import net.minecraft.util.Formatting;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.ChunkPos;
+
+/**
+ * OreOutline Xray 入口：一键开关（V），传统扫描 + 种子预测双引擎，
+ * Fabric WorldRenderEvents.LAST 自绘亮边（不依赖 Sodium 内部实现）。
+ */
+public class OreOutlineXray implements ClientModInitializer {
+
+    public static final String MOD_ID = "ore_outline_xray";
+
+    private static OoxConfig config;
+    private static final ScanCoordinator scanner = new ScanCoordinator();
+    private static final PredictionCoordinator predictor = new PredictionCoordinator();
+    private static final OreOverlayRenderer overlay = new OreOverlayRenderer();
+    private static final TombstoneTracker tombstones = new TombstoneTracker();
+
+    private static volatile long lastWorldSeed = Long.MIN_VALUE;
+    private static volatile boolean sessionDirty = true;
+    private static volatile int overlayVersion = 0;
+    private static volatile long lastTickTime = 0;
+    private static volatile boolean active = false;
+
+    @Override
+    public void onInitializeClient() {
+        config = OoxConfig.load(Path.of("config", MOD_ID + ".json"));
+        OoxKeybinds.register();
+        OoxCommands.register();
+
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            if (client.world == null || client.player == null) return;
+            handleKey(client);
+            tickSession(client);
+            if (active && config.enabled) {
+                scanner.tick(client, config.minY, config.maxY);
+                predictor.tick(client, config.predictRadiusChunks);
+            }
+        });
+
+        ClientChunkEvents.CHUNK_LOAD.register((world, chunk) -> {
+            if (config == null || !config.enabled || !active) return;
+            if (config.mode.equals("SCAN") || config.mode.equals("HYBRID")) {
+                scanner.requestScan(chunk, config.minY, config.maxY);
+            }
+            if (config.mode.equals("SEED") || config.mode.equals("HYBRID")) {
+                ChunkPos cp = chunk.getPos();
+                predictor.request(cp.x, cp.z);
+            }
+        });
+
+        ClientChunkEvents.CHUNK_UNLOAD.register((world, chunk) -> {
+            long pos = chunk.getPos().toLong();
+            scanner.unload(pos);
+            predictor.unload(pos);
+            overlayVersion++;
+        });
+
+        WorldRenderEvents.LAST.register(ctx -> {
+            if (config == null || !config.enabled || !active) return;
+            if (ctx.world() == null) return;
+            boolean[] enabledKinds = enabledKinds();
+            overlay.render(ctx,
+                    (chunkPos, cx, cz) -> resolveChunk(chunkPos, cx, cz),
+                    overlayVersion,
+                    config.showRadiusChunks,
+                    config.fillOpacity,
+                    config.lineThickness,
+                    "OUTLINE".equals(config.outlineStyle),
+                    config.minY, config.maxY, enabledKinds);
+        });
+
+        HudRenderCallback.EVENT.register((drawContext, tickDelta) -> {
+            if (config == null || !config.showHud || !config.enabled || !active) return;
+            MinecraftClient client = MinecraftClient.getInstance();
+            if (client.player == null) return;
+            String line1 = "OOX " + config.mode + " | 扫描 " + scanner.scannedCount()
+                    + " | 预测 " + predictor.store().size()
+                    + " | 队列 " + (scanner.pendingCount() + predictor.pendingCount());
+            String line2 = "种子: " + (config.manualSeed.isEmpty()
+                    ? (sessionDirty ? "解析中…" : (predictor.session() != null ? "自动" : "不可用"))
+                    : config.manualSeed);
+            int x = 6;
+            int y = 6;
+            drawContext.drawTextWithShadow(client.textRenderer, Text.literal(line1), x, y, 0xFFFFFF);
+            drawContext.drawTextWithShadow(client.textRenderer, Text.literal(line2), x, y + 12, 0xB0FFB0);
+        });
+    }
+
+    // ---- 配置与开关 ----
+
+    public static OoxConfig config() {
+        return config;
+    }
+
+    public static boolean isActive() {
+        return active;
+    }
+
+    public static void setEnabled(boolean on) {
+        if (config == null) return;
+        config.enabled = on;
+        config.save();
+        if (on) {
+            active = true;
+            rescan();
+        } else {
+            active = false;
+            scanner.clear();
+            predictor.clear();
+            overlay.clear();
+        }
+        overlayVersion++;
+    }
+
+    public static void rescan() {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client.world == null || client.player == null) return;
+        sessionDirty = true;
+        scanner.clear();
+        predictor.clear();
+        if (config.mode.equals("SCAN") || config.mode.equals("HYBRID")) {
+            scanner.rescanAround(client, config.minY, config.maxY);
+        }
+        if (config.mode.equals("SEED") || config.mode.equals("HYBRID")) {
+            int pcx = client.player.getBlockX() >> 4;
+            int pcz = client.player.getBlockZ() >> 4;
+            int r = config.predictRadiusChunks;
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    predictor.request(pcx + dx, pcz + dz);
+                }
+            }
+        }
+        overlayVersion++;
+    }
+
+    public static void onConfigChanged() {
+        if (config == null) return;
+        scanner.setScanRadius(config.scanRadiusChunks);
+        scanner.setEnabledKinds(enabledKinds());
+        predictor.setEnabledKinds(enabledKinds());
+        sessionDirty = true;
+        overlayVersion++;
+        if (config.enabled) rescan();
+    }
+
+    // ---- 每 tick ----
+
+    private static void handleKey(MinecraftClient client) {
+        if (OoxKeybinds.toggle == null) return;
+        while (OoxKeybinds.toggle.wasPressed()) {
+            setEnabled(!config.enabled);
+            if (client.player != null) {
+                client.player.sendMessage(Text.literal("[OOX] " + (config.enabled ? "开启" : "关闭"))
+                        .formatted(config.enabled ? Formatting.GREEN : Formatting.RED), true);
+            }
+        }
+    }
+
+    private static void tickSession(MinecraftClient client) {
+        if (!config.enabled) return;
+        active = true;
+        long now = System.currentTimeMillis();
+        if (now - lastTickTime < 250 && !sessionDirty) return;
+        lastTickTime = now;
+
+        boolean needSeedMode = config.mode.equals("SEED") || config.mode.equals("HYBRID");
+        if (!needSeedMode) {
+            if (predictor.session() != null) {
+                predictor.setSession(null);
+                predictor.setActive(false);
+            }
+            sessionDirty = false;
+            return;
+        }
+
+        long worldSeed = resolveSeed(client);
+        if (sessionDirty || worldSeed != lastWorldSeed) {
+            lastWorldSeed = worldSeed;
+            sessionDirty = false;
+            SeedContextResolver.Context ctx = null;
+            if (worldSeed != Long.MIN_VALUE) {
+                // 单人：集成服务端真实生成器
+                ctx = SeedContextResolver.fromIntegratedServer(client);
+                if (ctx != null && ctx.seed != worldSeed) {
+                    // 集成服务端种子与配置不一致时，以集成服务端为准
+                    worldSeed = ctx.seed;
+                }
+                if (ctx == null) {
+                    boolean nether = client.world != null
+                            && client.world.getRegistryKey().getValue().getPath().equals("the_nether");
+                    ctx = SeedContextResolver.fromVanillaDefaults(worldSeed, nether);
+                }
+            }
+            if (ctx == null) {
+                predictor.setSession(null);
+                predictor.setActive(false);
+            } else {
+                predictor.setSession(new SeedOrePredictor.Session(ctx));
+                predictor.setActive(true);
+            }
+            overlayVersion++;
+        }
+    }
+
+    /** 解析当前应使用的世界种子：优先手动输入，其次集成服务端，最后不可用。 */
+    private static long resolveSeed(MinecraftClient client) {
+        if (config.manualSeed != null && !config.manualSeed.isEmpty()) {
+            try {
+                return Long.parseLong(config.manualSeed.trim());
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        try {
+            if (client.getServer() != null && client.world != null) {
+                var sw = client.getServer().getWorld(client.world.getRegistryKey());
+                if (sw != null) return sw.getSeed();
+            }
+        } catch (Throwable ignored) {
+        }
+        return Long.MIN_VALUE;
+    }
+
+    // ---- 数据合并 ----
+
+    private static ChunkOreData resolveChunk(long chunkPos, int cx, int cz) {
+        ChunkOreData scanned = scanner.store().get(chunkPos);
+        ChunkOreData predicted = predictor.store().get(chunkPos);
+        if (scanned != null) {
+            if (predicted == null) return filterTombstones(scanned);
+            return merge(scanned, predicted);
+        }
+        return predicted == null ? null : filterTombstones(predicted);
+    }
+
+    private static ChunkOreData merge(ChunkOreData scanned, ChunkOreData predicted) {
+        EnumMap<OreKind, List<ChunkOreData.OrePos>> merged = new EnumMap<>(OreKind.class);
+        java.util.HashSet<Long> seen = new java.util.HashSet<>();
+        for (var e : scanned.byKind.entrySet()) {
+            merged.put(e.getKey(), new java.util.ArrayList<>(e.getValue()));
+            for (ChunkOreData.OrePos p : e.getValue()) {
+                seen.add(BlockPos.asLong(p.x, p.y, p.z));
+            }
+        }
+        for (var e : predicted.byKind.entrySet()) {
+            for (ChunkOreData.OrePos p : e.getValue()) {
+                if (seen.add(BlockPos.asLong(p.x, p.y, p.z))) {
+                    merged.computeIfAbsent(e.getKey(), k -> new java.util.ArrayList<>()).add(p);
+                }
+            }
+        }
+        return new ChunkOreData(scanned.chunkPos, merged);
+    }
+
+    private static ChunkOreData filterTombstones(ChunkOreData data) {
+        EnumMap<OreKind, List<ChunkOreData.OrePos>> out = new EnumMap<>(OreKind.class);
+        boolean changed = false;
+        for (var e : data.byKind.entrySet()) {
+            java.util.ArrayList<ChunkOreData.OrePos> list = new java.util.ArrayList<>(e.getValue().size());
+            for (ChunkOreData.OrePos p : e.getValue()) {
+                if (tombstones.isDead(p.x, p.y, p.z)) {
+                    changed = true;
+                    continue;
+                }
+                list.add(p);
+            }
+            if (!list.isEmpty()) out.put(e.getKey(), list);
+        }
+        return changed ? new ChunkOreData(data.chunkPos, out) : data;
+    }
+
+    private static boolean[] enabledKinds() {
+        return OreKind.enabledArray(k -> config.isOreEnabled(k.id));
+    }
+
+    // ---- 方块变化回调（由 WorldChunkMixin 调用） ----
+
+    public static void onBlockChanged(BlockPos pos, BlockState oldState, BlockState newState) {
+        if (config == null) return;
+        try {
+            OreKind oldKind = OreKind.of(oldState.getBlock());
+            OreKind newKind = OreKind.of(newState.getBlock());
+            if (oldKind != null && newKind == null) {
+                tombstones.addDead(pos.getX(), pos.getY(), pos.getZ());
+                long cp = ChunkPos.toLong(pos.getX() >> 4, pos.getZ() >> 4);
+                ChunkOreData existing = resolveChunk(cp, pos.getX() >> 4, pos.getZ() >> 4);
+                if (existing != null) {
+                    EnumMap<OreKind, List<ChunkOreData.OrePos>> out = new EnumMap<>(OreKind.class);
+                    for (var e : existing.byKind.entrySet()) {
+                        java.util.ArrayList<ChunkOreData.OrePos> list = new java.util.ArrayList<>();
+                        for (ChunkOreData.OrePos p : e.getValue()) {
+                            if (p.x == pos.getX() && p.y == pos.getY() && p.z == pos.getZ()) continue;
+                            list.add(p);
+                        }
+                        if (!list.isEmpty()) out.put(e.getKey(), list);
+                    }
+                    ChunkOreData updated = new ChunkOreData(cp, out);
+                    if (scanner.store().get(cp) != null) scanner.store().put(updated);
+                    if (predictor.store().get(cp) != null) predictor.store().put(updated);
+                }
+                overlayVersion++;
+            } else if (oldKind == null && newKind != null) {
+                long cp = ChunkPos.toLong(pos.getX() >> 4, pos.getZ() >> 4);
+                ChunkOreData existing = resolveChunk(cp, pos.getX() >> 4, pos.getZ() >> 4);
+                if (existing != null) {
+                    EnumMap<OreKind, List<ChunkOreData.OrePos>> out = new EnumMap<>(OreKind.class);
+                    for (var e : existing.byKind.entrySet()) {
+                        out.put(e.getKey(), new java.util.ArrayList<>(e.getValue()));
+                    }
+                    out.computeIfAbsent(newKind, k -> new java.util.ArrayList<>())
+                            .add(new ChunkOreData.OrePos(pos.getX(), pos.getY(), pos.getZ(), newKind));
+                    ChunkOreData updated = new ChunkOreData(cp, out);
+                    if (scanner.store().get(cp) != null) scanner.store().put(updated);
+                    if (predictor.store().get(cp) != null) predictor.store().put(updated);
+                }
+                overlayVersion++;
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+}
