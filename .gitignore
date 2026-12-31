@@ -1,0 +1,31 @@
+# Gradle / Java
+.gradle/
+build/
+out/
+target/
+*.class
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+
+# Minecraft / Loom
+run/
+run-*/
+**/run/
+**/run-*/
+*.hprof
+hs_err_pid*.log
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+bin/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Keep local .nomedia files (ignore in git info/exclude locally)
