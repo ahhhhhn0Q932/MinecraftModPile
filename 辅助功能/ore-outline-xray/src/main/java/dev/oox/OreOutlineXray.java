@@ -220,7 +220,8 @@ public class OreOutlineXray implements ClientModInitializer {
     private static int clientPlayerBlockTickHash() {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc.player == null) return 0;
-        return (mc.player.getBlockX() >> 2) * 73856093 ^ (mc.player.getBlockY() >> 2) * 19349663 ^ (mc.player.getBlockZ() >> 2) * 83492791;
+        var cp = mc.gameRenderer.getCamera().getPos();
+        return ((int) Math.floor(cp.x) >> 2) * 73856093 ^ ((int) Math.floor(cp.y) >> 2) * 19349663 ^ ((int) Math.floor(cp.z) >> 2) * 83492791;
     }
 
     private static int[] computeHudXY(MinecraftClient client, int w) {
@@ -423,7 +424,8 @@ public class OreOutlineXray implements ClientModInitializer {
         if (shape == null || "OFF".equals(shape)) return data;
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.player == null) return data;
-        double px = client.player.getX(), py = client.player.getEyeY(), pz = client.player.getZ();
+        var camPos = client.gameRenderer.getCamera().getPos();
+        double px = camPos.x, py = camPos.y, pz = camPos.z;
         double r = config.rangeRadiusBlocks;
         double r2 = r * r;
 

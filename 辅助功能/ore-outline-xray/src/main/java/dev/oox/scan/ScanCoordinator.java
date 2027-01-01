@@ -94,8 +94,9 @@ public final class ScanCoordinator {
     public void rescanAround(MinecraftClient client, int minY, int maxY) {
         if (client.world == null || client.player == null) return;
         ClientWorld world = client.world;
-        int pcx = client.player.getBlockX() >> 4;
-        int pcz = client.player.getBlockZ() >> 4;
+        double camX = client.gameRenderer.getCamera().getPos().x;
+        int pcx = ((int) Math.floor(camX)) >> 4;
+        int pcz = ((int) Math.floor(client.gameRenderer.getCamera().getPos().z)) >> 4;
         int r = scanRadiusChunks;
         for (int dx = -r; dx <= r; dx++) {
             for (int dz = -r; dz <= r; dz++) {
