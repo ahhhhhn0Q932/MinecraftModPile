@@ -73,14 +73,16 @@ public final class OreRenderPipeline {
             }
         }
         BufferBuilder.BuiltBuffer fillBuilt = fillBb.endNullable();
-        if (hasFill && fillBuilt != null) {
-            if (target.fill == null) target.fill = new VertexBuffer(VertexBuffer.Usage.STATIC);
-            target.fill.upload(fillBuilt);
-            fillBuilt.release();
-        } else {
-            if (fillBuilt != null) fillBuilt.release();
-            if (target.fill != null) { target.fill.close(); target.fill = null; }
+        // 注意：VertexBuffer.upload() 内部 finally 已调用 release()，绝不能二次 release。
+        if (fillBuilt != null) {
+            if (hasFill) {
+                if (target.fill == null) target.fill = new VertexBuffer(VertexBuffer.Usage.STATIC);
+                target.fill.upload(fillBuilt);
+            } else {
+                fillBuilt.release();
+            }
         }
+        if (!hasFill && target.fill != null) { target.fill.close(); target.fill = null; }
 
         BufferBuilder lineBb = tess.getBuffer();
         lineBb.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
@@ -93,12 +95,15 @@ public final class OreRenderPipeline {
             }
         }
         BufferBuilder.BuiltBuffer lineBuilt = lineBb.endNullable();
-        if (lineBuilt != null && !lineBuilt.isEmpty()) {
-            if (target.lines == null) target.lines = new VertexBuffer(VertexBuffer.Usage.STATIC);
-            target.lines.upload(lineBuilt);
-            lineBuilt.release();
-        } else {
-            if (lineBuilt != null) lineBuilt.release();
+        if (lineBuilt != null) {
+            if (!lineBuilt.isEmpty()) {
+                if (target.lines == null) target.lines = new VertexBuffer(VertexBuffer.Usage.STATIC);
+                target.lines.upload(lineBuilt);
+            } else {
+                lineBuilt.release();
+            }
+        }
+        if (lineBuilt == null || lineBuilt.isEmpty()) {
             if (target.lines != null) { target.lines.close(); target.lines = null; }
         }
     }
