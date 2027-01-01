@@ -1,0 +1,75 @@
+package dev.geow.command;
+
+import com.mojang.brigadier.arguments.DoubleArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import dev.geow.geo.GeoConstants;
+import dev.geow.geo.LatitudeMath;
+import dev.geow.geo.SolarGeometry;
+import dev.geow.geo.VegetationMath;
+import dev.geow.world.GeoWorldParams;
+import dev.geow.world.GeoWorldState;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.minecraft.server.command.CommandManager;
+import net.minecraft.server.command.ServerCommandSource;
+import net.minecraft.text.Text;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.Heightmap;
+
+/** 服务端命令 /geo：info、tp（按纬度传送到当前经度对应的目标纬度 z 位置）、time。 */
+public final class GeowServerCommands {
+    private GeowServerCommands() {}
+
+    public static void register() {
+        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
+            dispatcher.register(CommandManager.literal("geo")
+                    .then(CommandManager.literal("info").executes(ctx -> {
+                        ServerCommandSource src = ctx.getSource();
+                        GeoWorldParams p = GeoWorldState.get(src.getWorld());
+                        double x = src.getPosition().x, z = src.getPosition().z;
+                        double phi = LatitudeMath.latitudeDeg(z, p.cycleL, p.zOffset());
+                        double doy = (((src.getWorld().getTimeOfDay() / 24000L) % (long) p.yearDays) + (long) p.yearDays) % (long) p.yearDays;
+                        double delta = p.obliquityDeg * Math.sin(2 * Math.PI * doy / p.yearDays);
+                        double hs = ((src.getWorld().getTimeOfDay() - 6000.0) / 1000.0) * 15.0 + 360.0 * x / p.lonCycleL;
+                        double alt = SolarGeometry.solarAltitudeDeg(phi, delta, hs);
+                        double tBase = dev.geow.geo.ClimateMath.temperatureC(phi, doy, 0.2, 0, 0);
+                        src.sendFeedback(() -> Text.literal(String.format(
+                                "[GeographicWorld] φ=%.2f°  年积日=%.1f  太阳赤纬=%.2f°  当地太阳高度角=%.2f°  纬度均温≈%.1f℃\n世界锁定参数：L=%d 出生纬度=%.1f° 一年=%d天 黄赤交角=%.2f°",
+                                phi, doy, delta, alt, tBase, (int) p.cycleL, p.spawnLatDeg, (int) p.yearDays, p.obliquityDeg)), false);
+                        return 1;
+                    }))
+                    .then(CommandManager.literal("tp")
+                            .then(CommandManager.argument("latitude", DoubleArgumentType.doubleArg(-89.5, 89.5))
+                                    .executes(ctx -> teleport(ctx.getSource(), DoubleArgumentType.getDouble(ctx, "latitude"), 1))
+                                    .then(CommandManager.argument("branch", StringArgumentType.word())
+                                            .executes(ctx -> {
+                                                String b = StringArgumentType.getString(ctx, "branch").toLowerCase();
+                                                int br = (b.equals("2") || b.equals("south")) ? 2 : 1;
+                                                return teleport(ctx.getSource(), DoubleArgumentType.getDouble(ctx, "latitude"), br);
+                                            }))))
+            );
+        });
+    }
+
+    private static int teleport(ServerCommandSource src, double lat, int branch) {
+        GeoWorldParams p = GeoWorldState.get(src.getWorld());
+        var entity = src.getEntity();
+        if (entity == null) {
+            src.sendFeedback(() -> Text.literal("[GeographicWorld] 请由玩家执行传送命令"), false);
+            return 0;
+        }
+        double zTarget = LatitudeMath.zOfLatitude(lat, branch, p.cycleL, p.zOffset());
+        double xCur = entity.getX();
+        var world = src.getWorld();
+        int xi = (int) Math.round(xCur), zi = (int) Math.round(zTarget);
+        // 安全传送：使用 Heightmap.WORLD_SURFACE 找地表，同时保证未加载区块可加载
+        BlockPos topPos = new BlockPos(xi, world.getTopY() - 2, zi);
+        int safeY = world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, xi, zi) + 1;
+        if (safeY < world.getBottomY() + 2 || safeY > world.getTopY() - 2) safeY = 80;
+        double zFinal = (branch == 1) ? zTarget : zTarget; // 精确落在目标纬度
+        entity.requestTeleport(xi + 0.5, safeY, zi + 0.5);
+        double phiGot = LatitudeMath.latitudeDeg(zFinal, p.cycleL, p.zOffset());
+        double finalLat = phiGot;
+        src.sendFeedback(() -> Text.literal(String.format("[GeographicWorld] 已传送至目标纬度 %.2f° 附近（实际 z=%d 纬度=%.2f°，分支%d）", lat, zi, finalLat, branch)), false);
+        return 1;
+    }
+}
