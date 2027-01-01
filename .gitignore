@@ -30,3 +30,4 @@ bin/
 Thumbs.db
 
 # Keep local .nomedia files (ignore in git info/exclude locally)
+.nomedia
