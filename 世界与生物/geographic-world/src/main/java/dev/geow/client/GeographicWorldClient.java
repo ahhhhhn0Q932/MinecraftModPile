@@ -60,26 +60,41 @@ public class GeographicWorldClient implements ClientModInitializer {
             long tod = mc.world.getTimeOfDay();
             double doy = (((tod / 24000L) % (long) p.yearDays) + (long) p.yearDays) % (long) p.yearDays;
 
-            String dir = phi >= 0 ? "N" : "S";
-            String l1 = String.format("纬度 %.2f°%s | 海拔Y=%d", Math.abs(phi), dir, (int) mc.player.getY());
-
             String season;
             if (VegetationMath.isTropicalSeasonLabel(phi)) {
-                season = VegetationMath.isWetSeasonTropical(phi, doy) ? "雨季（热带）" : "旱季（热带）";
+                season = VegetationMath.isWetSeasonTropical(phi, doy) ? "雨季" : "旱季";
             } else {
                 double ld = (phi >= 0) ? doy : (doy + p.yearDays / 2.0) % p.yearDays;
-                if (ld < 24) season = "春季";
-                else if (ld < 48) season = "夏季";
-                else if (ld < 72) season = "秋季";
-                else season = "冬季";
+                if (ld < 24) season = "春";
+                else if (ld < 48) season = "夏";
+                else if (ld < 72) season = "秋";
+                else season = "冬";
             }
             double delta = p.obliquityDeg * Math.sin(2 * Math.PI * doy / p.yearDays);
             double hs = ((tod - 6000.0) / 1000.0) * 15.0 + 360.0 * x / p.lonCycleL;
             double sunAlt = SolarGeometry.solarAltitudeDeg(phi, delta, hs);
-            String l2 = String.format("%s | 太阳高度 %.1f°", season, sunAlt);
+            String dir = phi >= 0 ? "N" : "S";
+            int groundY = mc.world.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, (int) x, (int) z);
+            boolean debug = dev.geow.GeoConfig.get().hudDebugMode;
+            String l1 = String.format("%.1f°%s Y%d(%d) %s 日%.0f°", Math.abs(phi), dir, (int) mc.player.getY(), groundY, season, sunAlt);
+            long seed = dev.geow.worldgen.GeoSeedHolder.getSeed();
+            String diag = dev.geow.worldgen.biome.GeoBiomeSource.diagnose((int) x, (int) z, seed, p.cycleL, p.spawnLatDeg);
+            String key = diag.substring(diag.lastIndexOf(' ') + 1);
+            String l2 = dev.geow.worldgen.biome.GeoBiomeSource.naturalBandCN(key) + "·" + key;
+            String l3 = diag.substring(0, diag.lastIndexOf(' '));
+            int cellX = (int) Math.floor(x / 3000.0), cellZ = (int) Math.floor(z / 3000.0);
+            var cell = dev.geow.geo.PlateMath.plateAt(cellX, cellZ, 3000.0, seed);
+            String l4 = String.format("单元(%d,%d) %s 基Y%.0f", cellX, cellZ, cell.oceanic() ? "洋壳" : "陆壳", cell.baseHeightY());
 
-            int w = Math.max(mc.textRenderer.getWidth(l1), mc.textRenderer.getWidth(l2)) + 12;
-            int h = 32;
+            double dayLen = SolarGeometry.dayLengthHours(phi, delta);
+            String l5 = String.format("昼长%.1fh 直射%.1f° 时区%+d", dayLen, delta, (int) Math.floor(24.0 * x / p.lonCycleL));
+            double localHour = (((tod - 6000.0) / 1000.0 + 6) % 24 + 24) % 24;
+            String l6 = String.format("地方时%.1fh doy%.0f L%.0f", localHour, doy, p.cycleL);
+            int w = Math.max(Math.max(mc.textRenderer.getWidth(l1), mc.textRenderer.getWidth(l2)),
+                    Math.max(mc.textRenderer.getWidth(l3), mc.textRenderer.getWidth(l4)));
+            if (debug) w = Math.max(w, Math.max(mc.textRenderer.getWidth(l5), mc.textRenderer.getWidth(l6)));
+            w += 12;
+            int h = debug ? 74 : 30;
             int[] pos = HudLayoutAvoider.resolvePosition(
                     dev.geow.GeoConfig.get().hudPresetPos,
                     dev.geow.GeoConfig.get().hudAutoAvoid,
@@ -89,7 +104,13 @@ public class GeographicWorldClient implements ClientModInitializer {
                 ctx.fill(pos[0], pos[1], pos[0] + w, pos[1] + h, 0xFF17191D);
             }
             ctx.drawText(mc.textRenderer, l1, pos[0] + 6, pos[1] + 4, 0xFFF2F4F8, false);
-            ctx.drawText(mc.textRenderer, l2, pos[0] + 6, pos[1] + 16, 0xFFD8E6FF, false);
+            ctx.drawText(mc.textRenderer, l2, pos[0] + 6, pos[1] + 15, 0xFFB8E6B0, false);
+            if (debug) {
+                ctx.drawText(mc.textRenderer, l3, pos[0] + 6, pos[1] + 26, 0xFFD8E6FF, false);
+                ctx.drawText(mc.textRenderer, l4, pos[0] + 6, pos[1] + 37, 0xFFE0D0A0, false);
+                ctx.drawText(mc.textRenderer, l5, pos[0] + 6, pos[1] + 48, 0xFFC9D4E8, false);
+                ctx.drawText(mc.textRenderer, l6, pos[0] + 6, pos[1] + 59, 0xFFC9D4E8, false);
+            }
         });
     }
 

@@ -200,6 +200,46 @@ public class GeoBiomeSource extends BiomeSource {
         this.delegate = null; this.cycleL = cycleL; this.spawnLatDeg = spawnLat; this.physicalWind = true;
     }
 
+    /** HUD 诊断：返回当前列的年均温/年降水/风矢量/群系key（轻量，不含海程回溯）。 */
+    public static String diagnose(int bx, int bz, long seed, double cycleL, double spawnLat) {
+        double zOff = (cycleL / (2 * Math.PI)) * Math.asin(Math.max(-1, Math.min(1, spawnLat / 90)));
+        double lat = LatitudeMath.latitudeDeg(bz, cycleL, zOff);
+        double h = dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx, bz, seed, -64, 636, 0.45);
+        double relAlt = Math.max(0, h - 64);
+        double tMean = (ClimateMath.temperatureC(lat, 24, 0.25, relAlt * 16, 0) + ClimateMath.temperatureC(lat, 72, 0.25, relAlt * 16, 0)) / 2;
+        double shift = ClimateMath.beltShiftDeg(0);
+        double rel = Math.abs(lat - shift);
+        double dSub = Math.min(Math.abs(lat - (26 + shift)), Math.abs(lat - (-26 + shift)));
+        double baseMm = rel < 8.5 ? 1900 : dSub < 4.2 ? 160 : dSub < 6.5 ? 360 : rel < 20 ? 680 : Math.abs(rel - 50) < 12 ? 960 : 360;
+        double anomaly = (1 + 0.65 * GeoHashes.fbm2(bx / 2600.0, bz / 2600.0, seed + 913L, 2)) * (0.78 + 0.5 * (0.5 + 0.5 * GeoHashes.fbm2(bx / 1400.0, bz / 1400.0, seed + 77L, 2)));
+        double precip = baseMm * anomaly;
+        double[] wind = WindMath.windVector(lat, 18, true, 0, 0);
+        String key = classifyKeyStatic(bx, bz, seed, cycleL, spawnLat);
+        return String.format("T%.0f°C P%.0fmm 风(%.1f,%.1f) %s", tMean, precip, wind[0], wind[1], key);
+    }
+
+    public static String naturalBandCN(String key) {
+        switch (key) {
+            case "jungle": case "bamboo_jungle": return "热带雨林/季雨林";
+            case "sparse_jungle": return "热带疏林";
+            case "savanna": case "savanna_plateau": case "windswept_savanna": return "热带草原";
+            case "desert": return "热带荒漠";
+            case "badlands": case "eroded_badlands": case "wooded_badlands": return "劣地";
+            case "forest": case "flower_forest": case "birch_forest": case "old_growth_birch_forest": case "dark_forest": return "温带落叶阔叶林";
+            case "taiga": case "snowy_taiga": case "old_growth_pine_taiga": case "old_growth_spruce_taiga": return "亚寒带针叶林";
+            case "meadow": case "cherry_grove": return "山地草甸/岳桦";
+            case "grove": case "snowy_slopes": return "高山灌丛/雪坡";
+            case "snowy_plains": case "ice_spikes": return "苔原/冰原";
+            case "stony_peaks": case "jagged_peaks": case "frozen_peaks": case "stony_shore": return "高山裸岩";
+            case "plains": case "sunflower_plains": return "温带草原";
+            case "swamp": case "mangrove_swamp": return "沼泽";
+            case "beach": case "snowy_beach": return "海岸沙滩";
+            default:
+                if (key.contains("ocean")) return "海洋";
+                return key;
+        }
+    }
+
     public static String classifyKeyStatic(int bx, int bz, long seed, double cycleL, double spawnLat) {
         return new GeoBiomeSource(cycleL, spawnLat).classifyKeyOnly(bx, bz, seed);
     }

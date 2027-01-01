@@ -65,32 +65,49 @@ public final class PlateMath {
                 }
             }
             double baseH = hSum / wSum, oceanFrac = oSum / wSum; // oceanFrac ∈ [0,1] 连续海陆度
-            // 局部梯度/速度离散度驱动边界强度：用相邻格速度差与单元格尺度结合
-            NearestTwo two = findNearestPlates(x, z, cellSize, seed);
-            double edgeDist = two.dist2() - two.dist1();
-            PlateCell p0 = two.first(), p1 = two.second();
-            double dx = p1.cx() - p0.cx(), dz = p1.cz() - p0.cz();
-            double len = Math.hypot(dx, dz);
-            double nx = dx / len, nz = dz / len;
-            double rel = (p1.vx() - p0.vx()) * nx + (p1.vz() - p0.vz()) * nz;
-            double conv = Math.max(-1.2, Math.min(1.2, -rel)); // 正值挤压
-    
+            // 连续边界场：对 5×5 板块按「距离 softmax」加权所有板块对的挤压/拉张，
+            // 消除最近两板块在 Voronoi 边界突然换对导致的抬升跳变（刀切陡崖/多边形色块根源）。
+            java.util.List<PlateCell> cells = new java.util.ArrayList<>(25);
+            for (int dx = -2; dx <= 2; dx++)
+                for (int dz = -2; dz <= 2; dz++)
+                    cells.add(plateAt(cx + dx, cz + dz, cellSize, seed));
+            double beta = 2.0 / cellSize;
+            double[] dw = new double[cells.size()];
+            double dmin = Double.MAX_VALUE;
+            for (int i = 0; i < cells.size(); i++) {
+                PlateCell c = cells.get(i);
+                dw[i] = Math.hypot(c.cx() - x, c.cz() - z);
+                dmin = Math.min(dmin, dw[i]);
+            }
+            double wsum = 0;
+            for (int i = 0; i < cells.size(); i++) { dw[i] = Math.exp(-(dw[i] - dmin) * beta); wsum += dw[i]; }
+            for (int i = 0; i < cells.size(); i++) dw[i] /= wsum;
+            double conv = 0, edgeDist = 0;
+            for (int i = 0; i < cells.size(); i++) {
+                for (int j = i + 1; j < cells.size(); j++) {
+                    double w = dw[i] * dw[j];
+                    if (w < 1e-4) continue;
+                    PlateCell a = cells.get(i), b = cells.get(j);
+                    double ddx = b.cx() - a.cx(), ddz = b.cz() - a.cz();
+                    double len = Math.hypot(ddx, ddz);
+                    if (len < 1e-6) continue;
+                    double rel = ((b.vx() - a.vx()) * ddx + (b.vz() - a.vz()) * ddz) / len;
+                    conv += w * Math.max(-1.2, Math.min(1.2, -rel));
+                    edgeDist += w * Math.abs(dw[i] - dw[j]) * cellSize * 0.5;
+                }
+            }
             double width = 850.0;
             double decay = Math.exp(-edgeDist / width);
             double h = baseH;
-    
-            if (conv > 0.1) {
-                double landSideFactor = 1.0 - oceanFrac * 0.75; // 偏陆一侧抬升造山
+            if (conv > 0.05) {
+                double landSideFactor = 1.0 - oceanFrac * 0.75;
                 double oceanSideTrench = Math.exp(-(edgeDist * edgeDist) / (140.0 * 140.0));
-                // 海沟在过渡带靠近洋侧平滑下切（连续高斯槽，无边界阶跃）
                 h -= 26.0 * oceanSideTrench * (0.4 + 0.6 * oceanFrac) * conv;
                 h += 175.0 * conv * decay * landSideFactor;
-            } else if (conv < -0.1) {
+            } else if (conv < -0.05) {
                 double riftDepth = 16.0 * Math.exp(-edgeDist / 90.0) * Math.abs(conv);
                 h -= riftDepth * (1.0 - oceanFrac * 0.4);
-                if (oceanFrac > 0.5) {
-                    h += 14.0 * Math.exp(-edgeDist / 80.0) * Math.abs(conv); // 大洋中脊抬升
-                }
+                if (oceanFrac > 0.5) h += 14.0 * Math.exp(-edgeDist / 80.0) * Math.abs(conv);
             }
             h += 7.0 * fbm2(x / 180.0, z / 180.0, seed + 77, 3);
             h = Math.max(SEA_MIN_Y + TRENCH_MIN_Y_GUARD, h);
@@ -99,7 +116,7 @@ public final class PlateMath {
 
     /** 计算某列表面 Y 高度（纯骨架；均衡档最高 Y ≤ 512 时把极高峰夹紧在预设高度上限内）。 */
     public static double surfaceHeightY(double x, double z, long seed, double minY, double maxY) {
-            double h = samplePlateSkeleton(x, z, seed, 4000.0).heightY();
+            double h = samplePlateSkeleton(x, z, seed, 3000.0).heightY();
             return Math.max(minY + 2.0, Math.min(maxY, h));
         }
 
