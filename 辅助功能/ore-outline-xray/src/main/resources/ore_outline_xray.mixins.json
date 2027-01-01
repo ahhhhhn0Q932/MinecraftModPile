@@ -8,7 +8,9 @@
     "ChunkGeneratorAccessor",
     "CountPlacementModifierAccessor",
     "HeightRangePlacementModifierAccessor",
-    "RarityFilterPlacementModifierAccessor"
+    "RarityFilterPlacementModifierAccessor",
+    "ClientPlayNetworkHandlerMixin",
+    "ClientCommandSendMixin"
   ],
   "injectors": {
     "defaultRequire": 1

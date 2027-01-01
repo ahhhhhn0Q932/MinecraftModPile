@@ -121,6 +121,22 @@ public final class OoxCommands {
                         }
                         return 1;
                     }))
+                    .then(ClientCommandManager.literal("seedquery").executes(ctx -> {
+                        net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
+                        if (mc.getNetworkHandler() != null) {
+                            mc.getNetworkHandler().sendCommand("seed");
+                            ctx.getSource().sendFeedback(Text.literal("[OOX] 已发送 /seed 查询，收到回复后将自动填入种子"));
+                            return 1;
+                        }
+                        ctx.getSource().sendError(Text.literal("[OOX] 当前不在服务器/世界内"));
+                        return 0;
+                    }))
+                    .then(ClientCommandManager.literal("clearworld").executes(ctx -> {
+                        dev.oox.data.WorldDataStore.clearCurrent();
+                        OreOutlineXray.rescan();
+                        ctx.getSource().sendFeedback(Text.literal("[OOX] 已清除当前世界的历史扫描缓存（世界标识: " + dev.oox.data.WorldDataStore.currentKey() + "）"));
+                        return 1;
+                    }))
                     .then(ClientCommandManager.literal("style")
                             .then(ClientCommandManager.argument("name", StringArgumentType.word())
                                     .executes(ctx -> {

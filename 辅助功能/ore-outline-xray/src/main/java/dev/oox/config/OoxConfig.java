@@ -32,6 +32,8 @@ public final class OoxConfig {
     public float fillOpacity = 0.15f;
     public boolean antiXrayAssist = false;
     public String manualSeed = "";
+    public boolean autoCaptureSeed = true;
+    public boolean persistWorldData = true;
     public boolean autoQuerySeedOnServer = false;
     public boolean autoSeedSelfCheck = true;
     public boolean showHud = true;

@@ -27,7 +27,8 @@ public final class ScanCoordinator {
         java.util.Arrays.fill(enabledKinds, true);
     }
 
-    public ChunkOreData.Store store() { return store; }
+    /** 返回当前世界专属的数据 Store（按世界隔离、持久化）。 */
+    public ChunkOreData.Store store() { return dev.oox.data.WorldDataStore.store(); }
     public void setScanRadius(int r) { this.scanRadiusChunks = Math.max(1, Math.min(16, r)); }
     public int scanRadius() { return scanRadiusChunks; }
     public void setEnabledKinds(boolean[] arr) { this.enabledKinds = arr; }
@@ -35,12 +36,18 @@ public final class ScanCoordinator {
     public int scannedCount() { return store.size(); }
     public int version() { return version; }
 
+    /** 清空内存队列（保留持久化的世界扫描数据）。 */
     public void clear() {
+        clearQueueOnly();
+    }
+
+    public void clearQueueOnly() {
         queue.clear();
         queued.clear();
-        store.clear();
         version++;
     }
+
+    public void clearLocalQueue() { clearQueueOnly(); }
 
     /** 提交区块扫描（带去重）。 */
     public void requestScan(WorldChunk chunk, int minY, int maxY) {
@@ -53,8 +60,9 @@ public final class ScanCoordinator {
     public void unload(long chunkPos) {
         queued.remove(chunkPos);
         queue.remove(chunkPos);
-        if (store.get(chunkPos) != null) {
-            store.remove(chunkPos);
+        ChunkOreData.Store s = store();
+        if (s.get(chunkPos) != null) {
+            s.remove(chunkPos);
             version++;
         }
     }
@@ -72,7 +80,8 @@ public final class ScanCoordinator {
             WorldChunk chunk = world.getChunk(cp.x, cp.z);
             if (chunk == null) continue;
             ChunkOreData data = ChunkScanner.scan(chunk, minY, maxY, enabledKinds);
-            store.put(data);
+            store().put(data);
+            dev.oox.data.WorldDataStore.markDirty();
             changed = true;
         }
         if (changed) {

@@ -5,6 +5,7 @@ import dev.oox.config.OoxConfig;
 import dev.oox.data.ChunkOreData;
 import dev.oox.data.OreKind;
 import dev.oox.data.TombstoneTracker;
+import dev.oox.data.WorldDataStore;
 import dev.oox.keybind.OoxKeybinds;
 import dev.oox.render.OreOverlayRenderer;
 import dev.oox.scan.ScanCoordinator;
@@ -41,12 +42,14 @@ public class OreOutlineXray implements ClientModInitializer {
     private static final ScanCoordinator scanner = new ScanCoordinator();
     private static final PredictionCoordinator predictor = new PredictionCoordinator();
     private static final OreOverlayRenderer overlay = new OreOverlayRenderer();
-    private static final TombstoneTracker tombstones = new TombstoneTracker();
+    
 
     private static volatile long lastWorldSeed = Long.MIN_VALUE;
     private static volatile boolean sessionDirty = true;
     private static volatile int overlayVersion = 0;
     private static volatile long lastTickTime = 0;
+    private static volatile long seedQuerySentAt = 0;
+    private static volatile String lastWorldKey = "";
     private static volatile boolean active = false;
 
     @Override
@@ -58,6 +61,13 @@ public class OreOutlineXray implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (client.world == null || client.player == null) return;
             handleKey(client);
+            String wk = config.persistWorldData ? computeWorldKey(client) : "ephemeral_overworld";
+            if (!wk.equals(lastWorldKey)) {
+                lastWorldKey = wk;
+                WorldDataStore.switchTo(wk);
+                LOGGER.info("[OOX] 切换世界数据空间: {}", wk);
+            }
+            WorldDataStore.maybeAutoSave();
             tickSession(client);
             if (active && config.enabled) {
                 int vmin = config.verticalRangeEnabled ? config.minY : -64;
@@ -197,7 +207,7 @@ public class OreOutlineXray implements ClientModInitializer {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.world == null || client.player == null) return;
         sessionDirty = true;
-        scanner.clear();
+        scanner.clearQueueOnly();
         predictor.clear();
         if (config.mode.equals("SEED") || config.mode.equals("HYBRID")) {
             // 先解析一次会话并激活预测器，再投递任务（否则 request 会被 active=false 丢弃）
@@ -403,7 +413,7 @@ public class OreOutlineXray implements ClientModInitializer {
         for (var e : data.byKind.entrySet()) {
             java.util.ArrayList<ChunkOreData.OrePos> list = new java.util.ArrayList<>(e.getValue().size());
             for (ChunkOreData.OrePos p : e.getValue()) {
-                if (tombstones.isDead(p.x, p.y, p.z)) {
+                if (WorldDataStore.tombstones().isDead(p.x, p.y, p.z)) {
                     changed = true;
                     continue;
                 }
@@ -418,6 +428,77 @@ public class OreOutlineXray implements ClientModInitializer {
         return OreKind.enabledArray(k -> config.isOreEnabled(k.id));
     }
 
+    /**
+     * 收到聊天消息时尝试解析 /seed 回复，自动填入 manualSeed。
+     * 支持 "Seed: 123"、"种子: 123"、"种子是: -99"、"The seed is: 123" 等以数字结尾的文本。
+     */
+    public static void onChatMessage(String raw) {
+        if (config == null || raw == null || !config.autoCaptureSeed) return;
+        String lower = raw.toLowerCase(java.util.Locale.ROOT);
+        if (!lower.contains("seed") && !raw.contains("种子")) return;
+        long now = System.currentTimeMillis();
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(-?\\d{1,19})\\s*$").matcher(raw.trim());
+        if (m.find()) {
+            try {
+                long seedVal = Long.parseLong(m.group(1));
+                config.manualSeed = Long.toString(seedVal);
+                config.save();
+                seedQuerySentAt = 0;
+                LOGGER.info("[OOX] 已从聊天回复自动填入种子: {}", seedVal);
+                MinecraftClient mc = MinecraftClient.getInstance();
+                if (mc.player != null) {
+                    mc.player.sendMessage(Text.literal("[OOX] 已自动填入种子: " + seedVal).formatted(Formatting.GREEN), false);
+                }
+                sessionDirty = true;
+                if (config.enabled && (config.mode.equals("SEED") || config.mode.equals("HYBRID"))) {
+                    rescan();
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+    }
+
+    /** 用户发送 /seed 命令时调用（用于多人记录查询时间）。 */
+    public static void onCommandSent(String command) {
+        if (command == null) return;
+        String c = command.trim();
+        if (c.equals("seed") || c.equals("/seed")) {
+            seedQuerySentAt = System.currentTimeMillis();
+        }
+    }
+
+    /** 当前世界唯一标识：单人=存档名，多人=服务器地址，附加维度名。 */
+    private static String computeWorldKey(MinecraftClient client) {
+        String dim = "overworld";
+        try {
+            if (client.world != null) dim = client.world.getRegistryKey().getValue().getPath();
+        } catch (Throwable ignored) {}
+        String base;
+        try {
+            if (client.getServer() != null) {
+                base = "SP_" + client.getServer().getSaveProperties().getLevelName();
+            } else if (client.getNetworkHandler() != null) {
+                var info = client.getCurrentServerEntry();
+                base = (info != null && info.address != null) ? ("MP_" + info.address) : "MP_unknown";
+            } else {
+                base = "UNKNOWN";
+            }
+        } catch (Throwable t) {
+            base = "UNKNOWN";
+        }
+        return base + "_" + dim;
+    }
+
+    public static void notifyWorldStoreSwitched() {
+        scanner.clearLocalQueue();
+        predictor.clear();
+        overlay.clear();
+        overlayVersion++;
+        sessionDirty = true;
+        lastWorldKey = computeWorldKey(MinecraftClient.getInstance());
+        if (config != null && config.enabled) rescan();
+    }
+
     // ---- 方块变化回调（由 WorldChunkMixin 调用） ----
 
     public static void onBlockChanged(BlockPos pos, BlockState oldState, BlockState newState) {
@@ -426,7 +507,7 @@ public class OreOutlineXray implements ClientModInitializer {
             OreKind oldKind = OreKind.of(oldState.getBlock());
             OreKind newKind = OreKind.of(newState.getBlock());
             if (oldKind != null && newKind == null) {
-                tombstones.addDead(pos.getX(), pos.getY(), pos.getZ());
+                WorldDataStore.tombstones().addDead(pos.getX(), pos.getY(), pos.getZ());
                 long cp = ChunkPos.toLong(pos.getX() >> 4, pos.getZ() >> 4);
                 ChunkOreData existing = resolveChunk(cp, pos.getX() >> 4, pos.getZ() >> 4);
                 if (existing != null) {

@@ -160,6 +160,16 @@ public final class OoxClothScreen {
                 .setTooltip(Text.literal("单人模式自动获取；多人服务器在此填世界种子。/seed 显示。"))
                 .setSaveConsumer(v -> c.manualSeed = v.trim())
                 .build());
+        seed.addEntry(eb.startBooleanToggle(Text.literal("自动捕获 /seed 结果填入种子"), c.autoCaptureSeed)
+                .setDefaultValue(true)
+                .setTooltip(Text.literal("你在聊天栏输入 /seed（或 /oox seedquery）后，自动读取服务器回复的世界种子填到上面"))
+                .setSaveConsumer(v -> c.autoCaptureSeed = v)
+                .build());
+        seed.addEntry(eb.startBooleanToggle(Text.literal("按世界保存扫描数据"), c.persistWorldData)
+                .setDefaultValue(true)
+                .setTooltip(Text.literal("每个存档/服务器+维度分别保存扫描结果到 config/ore_outline_xray/worlds/，换世界不串数据"))
+                .setSaveConsumer(v -> c.persistWorldData = v)
+                .build());
         seed.addEntry(eb.startBooleanToggle(Text.literal("种子自检"), c.autoSeedSelfCheck)
                 .setDefaultValue(true)
                 .setTooltip(Text.literal("预测与实测对不上时自动停止预测（防错显示）"))
