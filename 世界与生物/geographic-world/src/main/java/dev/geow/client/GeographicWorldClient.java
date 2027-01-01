@@ -19,6 +19,7 @@ public class GeographicWorldClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         GeoClientState.register();
+        FoliageSeasonColors.register();
         registerClientCommands();
 
         // Xaero 地图联动：每 5 秒检查纬度线跨越与初始参考路标（自动持久去重）

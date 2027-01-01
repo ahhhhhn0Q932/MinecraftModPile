@@ -25,6 +25,7 @@ public final class ClothConfigBridge {
         boolean[] autoAvoid = {cfg.hudAutoAvoid};
         boolean[] dbg = {cfg.hudDebugMode};
         boolean[] gw = {cfg.geoWeatherEnabled};
+        boolean[] fs = {cfg.foliageSeasonColorsEnabled};
         Integer[] hudPos = {cfg.hudPresetPos};
 
         general.addEntry(eb.startIntSlider(Text.literal("世界高度上限档位（448/512/576/640）"), cfg.worldHeightTop, 448, 640)
@@ -39,6 +40,8 @@ public final class ClothConfigBridge {
                 .setDefaultValue(true).setSaveConsumer(v -> defGeo[0] = v).build());
         general.addEntry(eb.startBooleanToggle(Text.literal("界面动画（入场滑入与按钮点击反馈）"), anim[0])
                 .setDefaultValue(true).setSaveConsumer(v -> anim[0] = v).build());
+        general.addEntry(eb.startBooleanToggle(Text.literal("树叶季节染色（春秋嫩绿/秋金黄/冬灰褐）"), fs[0])
+                .setDefaultValue(true).setSaveConsumer(v -> fs[0] = v).build());
         general.addEntry(eb.startBooleanToggle(Text.literal("地理化降水频率（按纬度/气候带/季节控制雨雪）"), gw[0])
                 .setDefaultValue(true).setSaveConsumer(v -> gw[0] = v).build());
         general.addEntry(eb.startBooleanToggle(Text.literal("HUD 调试模式（显示气候/板块/昼长等诊断）"), dbg[0])
@@ -57,6 +60,7 @@ public final class ClothConfigBridge {
             cfg.hudAutoAvoid = autoAvoid[0];
             cfg.hudDebugMode = dbg[0];
             cfg.geoWeatherEnabled = gw[0];
+            cfg.foliageSeasonColorsEnabled = fs[0];
             cfg.hudPresetPos = hudPos[0];
             cfg.save();
         });
