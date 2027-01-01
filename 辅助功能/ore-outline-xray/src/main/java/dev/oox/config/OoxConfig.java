@@ -26,6 +26,7 @@ public final class OoxConfig {
     /** 线框呈现方式：BORDER=边框线框 / FACE=面渲染（仅矿簇外露面，矿间内面不画） */
     public String renderMode = "BORDER";
     /** 点模式下，距离玩家多少格以内显示矿簇数量数字（默认 8 格 = 0.5 区块） */
+    public boolean pointLabelEnabled = true;
     public int pointLabelDistance = 8;
     public float lineThickness = 0.045f;
     public float fillOpacity = 0.15f;

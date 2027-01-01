@@ -98,6 +98,8 @@ public class OreOutlineXray implements ClientModInitializer {
                     config.fillOpacity,
                     config.lineThickness,
                     config.outlineStyle,
+                    config.renderMode,
+                    config.pointLabelEnabled ? config.pointLabelDistance : 0,
                     vmin, vmax, enabledKinds);
         });
 
