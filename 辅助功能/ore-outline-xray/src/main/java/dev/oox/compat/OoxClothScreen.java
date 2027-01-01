@@ -47,6 +47,11 @@ public final class OoxClothScreen {
                 .setTooltip(Text.literal("左上角状态文本（扫描/预测数量与种子来源）"))
                 .setSaveConsumer(v -> c.showHud = v)
                 .build());
+        general.addEntry(eb.startBooleanToggle(Text.literal("HUD 黑色背景"), c.hudBackground)
+                .setDefaultValue(true)
+                .setTooltip(Text.literal("关闭后左上角只显示文字，不画黑底"))
+                .setSaveConsumer(v -> c.hudBackground = v)
+                .build());
 
         // ---- 范围 ----
         ConfigCategory ranges = builder.getOrCreateCategory(Text.literal("范围"));
@@ -82,14 +87,15 @@ public final class OoxClothScreen {
         ConfigCategory render = builder.getOrCreateCategory(Text.literal("渲染"));
         render.addEntry(eb.startEnumSelector(Text.literal("样式"), Style.class, Style.of(c.outlineStyle))
                 .setDefaultValue(Style.PER_BLOCK)
-                .setTooltip(Text.literal("PER_BLOCK=逐方块框线  CHUNK_OUTLINE=仅区块级（保留兼容）"))
+                .setTooltip(Text.literal("逐方块框线 / 矿簇描边（只画外轮廓，类发光） / 矿簇外接框"))
                 .setSaveConsumer(v -> c.outlineStyle = v.name())
                 .build());
-        render.addEntry(eb.startFloatField(Text.literal("线宽（方块）"), c.lineThickness)
-                .setDefaultValue(0.045f)
-                .setMin(0.01f).setMax(0.2f)
-                .setTooltip(Text.literal("描边四棱柱的粗细"))
-                .setSaveConsumer(v -> c.lineThickness = v)
+        // 线宽用整数滑条 10..200 映射 0.01..0.20，拖动更顺滑
+        render.addEntry(eb.startIntSlider(Text.literal("线框粗细"), Math.round(c.lineThickness * 1000f), 10, 200)
+                .setDefaultValue(45)
+                .setTextGetter(v -> Text.literal(String.format("%.3f 格", v / 1000f)))
+                .setTooltip(Text.literal("描边四棱柱的粗细（拖动调整）"))
+                .setSaveConsumer(v -> c.lineThickness = v / 1000f)
                 .build());
         render.addEntry(eb.startFloatField(Text.literal("填充不透明度"), c.fillOpacity)
                 .setDefaultValue(0.15f)
@@ -157,9 +163,10 @@ public final class OoxClothScreen {
     }
 
     public enum Style {
-        PER_BLOCK, CHUNK_OUTLINE;
+        PER_BLOCK, CLUSTER, VEIN_BOX;
 
         static Style of(String s) {
+            if ("CHUNK_OUTLINE".equals(s)) return CLUSTER;
             try {
                 return Style.valueOf(s);
             } catch (Exception e) {
@@ -170,8 +177,9 @@ public final class OoxClothScreen {
         @Override
         public String toString() {
             return switch (this) {
-                case PER_BLOCK -> "逐方块框线";
-                case CHUNK_OUTLINE -> "区块级轮廓";
+                case PER_BLOCK -> "逐方块框线（最密集）";
+                case CLUSTER -> "矿簇描边（只画外轮廓）";
+                case VEIN_BOX -> "矿簇外接框（最省）";
             };
         }
     }

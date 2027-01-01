@@ -33,6 +33,7 @@ import net.minecraft.util.math.ChunkPos;
  * Fabric WorldRenderEvents.LAST 自绘亮边（不依赖 Sodium 内部实现）。
  */
 public class OreOutlineXray implements ClientModInitializer {
+    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("OreOutlineXray");
 
     public static final String MOD_ID = "ore_outline_xray";
 
@@ -96,23 +97,27 @@ public class OreOutlineXray implements ClientModInitializer {
                     config.showRadiusChunks,
                     config.fillOpacity,
                     config.lineThickness,
-                    !"PER_BLOCK".equals(config.outlineStyle),
+                    config.outlineStyle,
                     vmin, vmax, enabledKinds);
         });
 
         HudRenderCallback.EVENT.register((drawContext, tickDelta) -> {
-            if (config == null || !config.showHud || !config.enabled || !active) return;
+            if (config == null || !config.showHud) return;
             MinecraftClient client = MinecraftClient.getInstance();
             if (client.player == null) return;
-            String line1 = "OOX " + config.mode + " | 扫描 " + scanner.scannedCount()
+            String line1 = (config.enabled ? "OOX[开] " : "OOX[关] ") + config.mode + " | 扫描 " + scanner.scannedCount()
                     + " | 预测 " + predictor.store().size()
                     + " | 队列 " + (scanner.pendingCount() + predictor.pendingCount());
-            String line2 = "种子: " + (config.manualSeed.isEmpty()
+            String line2 = config.enabled ? ("种子: " + (config.manualSeed.isEmpty()
                     ? (sessionDirty ? "解析中…" : (predictor.session() != null ? "自动" : "不可用"))
-                    : config.manualSeed);
+                    : config.manualSeed)) : "按 V 或 /oox on 开启";
             int x = 6;
-            int y = 6;
-            drawContext.drawTextWithShadow(client.textRenderer, Text.literal(line1), x, y, 0xFFFFFF);
+            int y = 46;
+            if (config.hudBackground) {
+                drawContext.fill(x - 2, y - 2, x + 230, y + 26, 0x80000000);
+            }
+            drawContext.drawTextWithShadow(client.textRenderer, Text.literal(line1), x, y,
+                    config.enabled ? 0x55FF55 : 0xAAAAAA);
             drawContext.drawTextWithShadow(client.textRenderer, Text.literal(line2), x, y + 12, 0xB0FFB0);
         });
     }
@@ -129,6 +134,7 @@ public class OreOutlineXray implements ClientModInitializer {
 
     public static void setEnabled(boolean on) {
         if (config == null) return;
+        LOGGER.info("[OOX] setEnabled({}), mode={}, world={}", on, config.mode, MinecraftClient.getInstance().world);
         config.enabled = on;
         config.save();
         if (on) {
@@ -149,6 +155,22 @@ public class OreOutlineXray implements ClientModInitializer {
         sessionDirty = true;
         scanner.clear();
         predictor.clear();
+        if (config.mode.equals("SEED") || config.mode.equals("HYBRID")) {
+            // 先解析一次会话并激活预测器，再投递任务（否则 request 会被 active=false 丢弃）
+            long ws = resolveSeed(client);
+            SeedContextResolver.Context ctx = SeedContextResolver.fromIntegratedServer(client);
+            if (ctx == null && ws != Long.MIN_VALUE) {
+                ctx = SeedContextResolver.fromVanillaDefaults(ws, client.world.getRegistryKey().getValue().getPath().equals("the_nether"));
+            }
+            if (ctx != null) {
+                lastWorldSeed = ctx.seed;
+                sessionDirty = false;
+                predictor.setSession(new SeedOrePredictor.Session(ctx));
+            } else {
+                LOGGER.warn("[OOX] rescan 时种子上下文创建失败 (manualSeed='{}')", config.manualSeed);
+            }
+        }
+        predictor.setActive(config.mode.equals("SEED") || config.mode.equals("HYBRID"));
         if (config.mode.equals("SCAN") || config.mode.equals("HYBRID")) {
             scanner.rescanAround(client, config.verticalRangeEnabled ? config.minY : -64,
                         config.verticalRangeEnabled ? config.maxY : 319);
@@ -172,8 +194,13 @@ public class OreOutlineXray implements ClientModInitializer {
         scanner.setEnabledKinds(enabledKinds());
         predictor.setEnabledKinds(enabledKinds());
         sessionDirty = true;
+        if (predictor.session() != null && predictor.session().ctx != null) {
+            predictor.session().clearCaches();
+        }
         overlayVersion++;
-        if (config.enabled) rescan();
+        if (config.enabled) {
+            rescan();
+        }
     }
 
     // ---- 每 tick ----
@@ -225,9 +252,12 @@ public class OreOutlineXray implements ClientModInitializer {
                 }
             }
             if (ctx == null) {
+                LOGGER.warn("[OOX] 种子上下文为 null（种子={}，world={}），预测不可用", worldSeed, client.world.getRegistryKey());
                 predictor.setSession(null);
                 predictor.setActive(false);
             } else {
+                LOGGER.info("[OOX] 种子上下文已建立: seed={}, authentic={}, gen={}, 预测区块半径={}",
+                        ctx.seed, ctx.authentic, ctx.generator.getClass().getSimpleName(), config.predictRadiusChunks);
                 predictor.setSession(new SeedOrePredictor.Session(ctx));
                 predictor.setActive(true);
             }

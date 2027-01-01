@@ -30,6 +30,7 @@ public final class OoxConfig {
     public boolean autoQuerySeedOnServer = false;
     public boolean autoSeedSelfCheck = true;
     public boolean showHud = true;
+    public boolean hudBackground = true;
     public Map<String, Boolean> enabledOres = new LinkedHashMap<>();
 
     private transient Path file;

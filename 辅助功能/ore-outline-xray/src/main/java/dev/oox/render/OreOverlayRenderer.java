@@ -62,7 +62,7 @@ public final class OreOverlayRenderer {
      * @param outlineOnly  是否只画描边
      */
     public void render(WorldRenderContext ctx, DataResolver resolver, int versionKey,
-                       int showRadius, float fillAlpha, float lineThickness, boolean outlineOnly,
+                       int showRadius, float fillAlpha, float lineThickness, String style,
                        int minY, int maxY, boolean[] enabledKinds) {
         if (ctx.world() == null || ctx.camera() == null) return;
         frame++;
@@ -72,10 +72,14 @@ public final class OreOverlayRenderer {
         float camY = (float) cameraPos.y;
         float camZ = (float) cameraPos.z;
 
-        // 视图矩阵：此时 matrixStack 已包含相机旋转，但不含相机平移（原版通过 chunkOffset uniform 处理）。
-        // 这里构造 R * T(-cameraPos)，让 VBO 内保存的“世界坐标”顶点正确落在相机空间。
-        Matrix4f view = new Matrix4f(ctx.matrixStack().peek().getPositionMatrix());
-        view.translate(-camX, -camY, -camZ);
+        // 视图矩阵：LAST 事件里 ctx.matrixStack() 已被 pop 回单位矩阵（原版靠 chunkOffset 处理相机平移），
+        // 因此这里直接用相机 pitch/yaw 构造旋转，再右乘相机平移，得到严格的 R * T(-cameraPos)。
+        float pitch = ctx.camera().getPitch();
+        float yaw = ctx.camera().getYaw();
+        Matrix4f view = new Matrix4f()
+                .rotate((float) Math.toRadians(pitch), 1f, 0f, 0f)
+                .rotate((float) Math.toRadians(yaw + 180.0f), 0f, 1f, 0f)
+                .translate(-camX, -camY, -camZ);
         Matrix4f projection = ctx.projectionMatrix();
 
         int centerCx = (int) Math.floor(cameraPos.x) >> 4;
@@ -103,9 +107,12 @@ public final class OreOverlayRenderer {
                     entries.put(chunkPos, entry);
                 }
                 entry.lastSeenFrame = frame;
-                long wantVersion = (((long) versionKey) << 32) ^ data.totalCount() ^ ((long) data.hashCode() << 16);
+                // 把线宽/样式/透明度编码进版本号，改动滑条后立即重建（不用等数据变）
+                long styleHash = (style.hashCode() * 31L) ^ Math.round(lineThickness * 10000f) ^ (Math.round(fillAlpha * 1000f) << 24);
+                long wantVersion = (((long) versionKey) << 32) ^ (data.totalCount() + data.hashCode() * 7L) ^ (styleHash * 31L);
                 if (entry.dataVersion != wantVersion) {
-                    OreRenderPipeline.rebuild(entry.buffers, data, fillAlpha, lineThickness, outlineOnly);
+                    OreRenderPipeline.OreAt neighbor = (x, y, z) -> findOreAt(data, resolver, x, y, z);
+                    OreRenderPipeline.rebuild(entry.buffers, data, fillAlpha, lineThickness, style, neighbor);
                     entry.dataVersion = wantVersion;
                     entry.oreCount = data.totalCount();
                 }
@@ -167,5 +174,34 @@ public final class OreOverlayRenderer {
         RenderSystem.disableBlend();
         RenderSystem.setShaderColor(prevColor[0], prevColor[1], prevColor[2], prevColor[3]);
         lastBufferCount = entries.size();
+        if (!loggedFirstDraw && !toDraw.isEmpty()) {
+            loggedFirstDraw = true;
+            org.slf4j.LoggerFactory.getLogger("OOX-Render").info(
+                "[OOX] 开始绘制: 可见区块 {} 个, camPos=({}, {}, {}), view0=({}, {}, {}, {})",
+                toDraw.size(), cameraPos.x, cameraPos.y, cameraPos.z,
+                view.m00(), view.m10(), view.m20(), view.m30());
+        }
+    }
+    private static boolean loggedFirstDraw = false;
+
+    /** 跨区块查询某格是否为矿：先查本区块快照，再查相邻区块解析结果。 */
+    private OreKind findOreAt(ChunkOreData local, DataResolver resolver, int x, int y, int z) {
+        OreKind inLocal = oreInData(local, x, y, z);
+        if (inLocal != null) return inLocal;
+        int cx = x >> 4, cz = z >> 4;
+        long cp = net.minecraft.util.math.ChunkPos.toLong(cx, cz);
+        if (local != null && local.chunkPos == cp) return null;
+        ChunkOreData d = resolver.resolve(cp, cx, cz);
+        return d == null ? null : oreInData(d, x, y, z);
+    }
+
+    private OreKind oreInData(ChunkOreData d, int x, int y, int z) {
+        if (d == null) return null;
+        for (java.util.List<ChunkOreData.OrePos> list : d.byKind.values()) {
+            for (ChunkOreData.OrePos p : list) {
+                if (p.x == x && p.y == y && p.z == z) return p.kind;
+            }
+        }
+        return null;
     }
 }

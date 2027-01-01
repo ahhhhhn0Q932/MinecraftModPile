@@ -115,7 +115,10 @@ public final class PredictionCoordinator {
                     ChunkOreData data = SeedOrePredictor.predict(s, cx, cz, enabledKinds);
                     store.put(data);
                     version.incrementAndGet();
-                } catch (Throwable ignored) {
+                } catch (Throwable t) {
+                    org.slf4j.LoggerFactory.getLogger("OOX-Predict").warn("[OOX] 区块 ({},{}) 预测异常", cx, cz, t);
+                    active = false; // 出错即停，避免刷屏并保留日志供诊断
+                    
                 }
             }
         } finally {

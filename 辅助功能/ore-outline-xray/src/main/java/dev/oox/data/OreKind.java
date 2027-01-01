@@ -22,7 +22,7 @@ public enum OreKind {
             Blocks.REDSTONE_ORE, Blocks.DEEPSLATE_REDSTONE_ORE),
     LAPIS("lapis", "青金石", 0x466EFF, true,
             Blocks.LAPIS_ORE, Blocks.DEEPSLATE_LAPIS_ORE),
-    COPPER("copper", "铜", 0x50DCB4, false,
+    COPPER("copper", "铜", 0xC97A38, false,
             Blocks.COPPER_ORE, Blocks.DEEPSLATE_COPPER_ORE),
     COAL("coal", "煤", 0xAAAAAA, false,
             Blocks.COAL_ORE, Blocks.DEEPSLATE_COAL_ORE),
