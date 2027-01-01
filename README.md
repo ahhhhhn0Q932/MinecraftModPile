@@ -31,3 +31,7 @@
 1. 在合适的类别目录下新建英文小写短横线命名的 Mod 文件夹，例如 `辅助功能/ore-outline-xray/`。
 2. 每个 Mod 目录至少包含 `README.md` 与独立可构建的工程（若不同 Mod 面向不同 MC 版本，各自维护自己的 `gradle.properties`，不要相互强绑版本）。
 3. 编译产物（`build/`、`run/`、`.gradle/` 等）不提交到仓库，已在 `.gitignore` 中统一忽略。
+
+## License / 许可证
+
+本仓库原创代码与文档采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)（SPDX: `LicenseRef-MITNC-1.0`）。第三方引用保留其各自原始许可证。
