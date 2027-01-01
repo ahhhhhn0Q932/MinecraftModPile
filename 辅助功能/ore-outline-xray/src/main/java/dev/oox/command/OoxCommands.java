@@ -75,7 +75,7 @@ public final class OoxCommands {
                                             return 0;
                                         }
                                     }))
-                            .then(ClientCommandManager.literal("auto").executes(ctx -> {
+                            .then(ClientCommandManager.literal("clearseed").executes(ctx -> {
                                 OoxConfig c = OreOutlineXray.config();
                                 c.manualSeed = "";
                                 c.save();

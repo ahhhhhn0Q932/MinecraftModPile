@@ -325,15 +325,31 @@ public class OreOutlineXray implements ClientModInitializer {
 
     // ---- 每 tick ----
 
+    private static long lastToggleKeyMs = 0, lastRenderKeyMs = 0, lastFaceKeyMs = 0, lastSearchKeyMs = 0;
+
     private static void handleKey(MinecraftClient client) {
         if (OoxKeybinds.toggle == null) return;
-        while (OoxKeybinds.toggle.wasPressed()) {
+        long now = System.currentTimeMillis();
+        boolean t = false, r = false, b = false, g = false;
+        while (OoxKeybinds.toggle.wasPressed()) t = true;
+        while (OoxKeybinds.cycleRender != null && OoxKeybinds.cycleRender.wasPressed()) r = true;
+        while (OoxKeybinds.cycleBorderFace != null && OoxKeybinds.cycleBorderFace.wasPressed()) b = true;
+        while (OoxKeybinds.cycleSearch != null && OoxKeybinds.cycleSearch.wasPressed()) g = true;
+
+        // 防抖：触屏虚拟按键单次点击经常触发两次（1~2 帧内连开两次变关），400ms 内同键重复触发直接忽略
+        if (t && now - lastToggleKeyMs > 400) {
+            lastToggleKeyMs = now;
             setEnabled(!config.enabled);
-            toast(client, config.enabled ? "开启" : "关闭", config.enabled ? Formatting.GREEN : Formatting.RED);
+            String mname = switch (config.mode) {
+                case "SCAN" -> "传统扫描";
+                case "SEED" -> "种子预测";
+                default -> "混合";
+            };
+            toast(client, (config.enabled ? "开启（当前：" + mname + "）" : "关闭"),
+                    config.enabled ? Formatting.GREEN : Formatting.RED);
         }
-        // 渲染样式轮换：PER_BLOCK -> CLUSTER -> VEIN_BOX -> POINT
-        if (OoxKeybinds.cycleRender != null) {
-            while (OoxKeybinds.cycleRender.wasPressed()) {
+        if (r && now - lastRenderKeyMs > 400) {
+            lastRenderKeyMs = now;
                 String[] order = {"PER_BLOCK", "CLUSTER", "VEIN_BOX", "POINT"};
                 int idx = 0;
                 for (int i = 0; i < order.length; i++) if (order[i].equals(config.outlineStyle)) idx = i;
@@ -342,20 +358,18 @@ public class OreOutlineXray implements ClientModInitializer {
                 onConfigChanged();
                 String[] names = {"逐方块框线", "矿簇描边", "矿簇外接框", "点模式"};
                 toast(client, "渲染样式：" + names[(idx + 1) % names.length], Formatting.AQUA);
-            }
         }
         // 边框/面快速切换：BORDER <-> FACE
-        if (OoxKeybinds.cycleBorderFace != null) {
-            while (OoxKeybinds.cycleBorderFace.wasPressed()) {
+        if (b && now - lastFaceKeyMs > 400) {
+            lastFaceKeyMs = now;
                 config.renderMode = "FACE".equals(config.renderMode) ? "BORDER" : "FACE";
                 config.save();
                 onConfigChanged();
                 toast(client, "渲染方式：" + ("FACE".equals(config.renderMode) ? "面渲染" : "边框渲染"), Formatting.YELLOW);
-            }
         }
         // 扫描模式轮换：SCAN -> HYBRID -> SEED
-        if (OoxKeybinds.cycleSearch != null) {
-            while (OoxKeybinds.cycleSearch.wasPressed()) {
+        if (g && now - lastSearchKeyMs > 400) {
+            lastSearchKeyMs = now;
                 String next = switch (config.mode) {
                     case "SCAN" -> "HYBRID";
                     case "HYBRID" -> "SEED";
@@ -369,8 +383,7 @@ public class OreOutlineXray implements ClientModInitializer {
                     case "HYBRID" -> "混合（扫描+预测）";
                     default -> "种子预测";
                 };
-                toast(client, "搜索模式：" + label, Formatting.GOLD);
-            }
+                toast(client, "搜索模式：" + label + (config.enabled ? "" : "（透视未开启）"), Formatting.GOLD);
         }
     }
 
