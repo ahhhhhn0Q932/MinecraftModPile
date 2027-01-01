@@ -3,7 +3,6 @@ package dev.oox.render;
 import com.mojang.blaze3d.systems.RenderSystem;
 import dev.oox.data.ChunkOreData;
 import dev.oox.data.OreKind;
-import dev.oox.data.TombstoneTracker;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -16,78 +15,66 @@ import net.minecraft.util.math.Box;
 import org.joml.Matrix4f;
 
 /**
- * 世界渲染叠加层：在 WorldRenderEvents.LAST 阶段把各区块的矿石描边/填充 VBO 画出来。
- *
- * 数据来源由外部解析器决定（传统扫描 / 种子预测 / 混合）。
- * 这里只负责：区块 -> 缓冲区的缓存、按数据版本重建、视锥剔除、绘制与状态恢复。
- * 所有绘制使用 position_color 着色器 + 相机相对坐标（即 view 矩阵含 -cameraPos 平移），
- * 不依赖 Sodium 任何内部实现。
+ * 世界渲染叠加层：在 WorldRenderEvents.LAST 绘制矿点 VBO（边框/面模式）。
+ * 点模式使用屏幕空间 2D 圆点（由 HudRenderCallback 画圆贴图与 2D 数字，永远正对屏幕、圆形、开销极低）。
  */
 public final class OreOverlayRenderer {
 
-    /** 数据解析器：返回某区块当前应显示的矿石数据（可能为 null）。 */
     @FunctionalInterface
     public interface DataResolver {
         ChunkOreData resolve(long chunkPos, int chunkX, int chunkZ);
     }
 
+    /** 一个要在屏幕上绘制的点标记：圆点位置 + 2D 数量标签（同屏坐标基准，不会错位）。 */
+    public static final class PointMarker {
+        public final float sx, sy;       // 圆点中心的屏幕坐标（缩放后像素）
+        public final float radiusPx;     // 圆点半径（随距离缩小）
+        public final int rgb;            // 点颜色
+        public final String label;       // 上方显示的数字文本（可为空表示不显示）
+        public final float labelY;       // 标签顶部的屏幕 y
+
+        public PointMarker(float sx, float sy, float radiusPx, int rgb, String label, float labelY) {
+            this.sx = sx; this.sy = sy; this.radiusPx = radiusPx; this.rgb = rgb; this.label = label; this.labelY = labelY;
+        }
+    }
+
     private static final class Entry {
         final OreRenderPipeline.ChunkBuffers buffers = new OreRenderPipeline.ChunkBuffers();
         long dataVersion = Long.MIN_VALUE;
-        int oreCount = -1;
         long lastSeenFrame = -1;
-        final java.util.List<OreRenderPipeline.ClusterMark> marks = new java.util.ArrayList<>();
     }
 
     private final Map<Long, Entry> entries = new HashMap<>();
-    /** 点模式本帧待画的 2D 屏幕标签（x, y 为缩放后屏幕像素，label 文本，rgb 强调色） */
-    public static final class ScreenLabel {
-        public final float x, y;
-        public final String text;
-        public final int accentRgb;
-        public ScreenLabel(float x, float y, String text, int accentRgb) {
-            this.x = x; this.y = y; this.text = text; this.accentRgb = accentRgb;
-        }
-    }
-    private final List<ScreenLabel> screenLabels = new java.util.ArrayList<>();
-    public List<ScreenLabel> screenLabels() { return screenLabels; }
+    private final List<PointMarker> pointMarkers = new ArrayList<>();
     private long frame;
     private int lastBufferCount;
+    private static boolean loggedFirstDraw = false;
 
+    public List<PointMarker> pointMarkers() { return pointMarkers; }
     public int bufferCount() { return lastBufferCount; }
 
     public void clear() {
         for (Entry e : entries.values()) e.buffers.close();
         entries.clear();
-        screenLabels.clear();
+        pointMarkers.clear();
         lastBufferCount = 0;
     }
 
-    /**
-     * 在 LAST 事件中调用。
-     *
-     * @param enabledKinds 当前启用的矿种
-     * @param resolver     数据解析器
-     * @param versionKey   当前数据版本（任何数据源变化时递增，用于触发重建）
-     * @param showRadius   显示半径（区块）
-     * @param fillAlpha    填充透明度
-     * @param lineThickness 描边粗细
-     * @param outlineOnly  是否只画描边
-     */
     public void render(WorldRenderContext ctx, DataResolver resolver, int versionKey,
                        int showRadius, float fillAlpha, float lineThickness, String style, String renderMode,
                        int pointLabelDistance,
                        int minY, int maxY, boolean[] enabledKinds) {
         if (ctx.world() == null || ctx.camera() == null) return;
         frame++;
+        pointMarkers.clear();
+
+        boolean pointMode = "POINT".equals(style);
+        boolean faceMode = "FACE".equals(renderMode) && !pointMode;
 
         var cameraPos = ctx.camera().getPos();
         float camX = (float) cameraPos.x;
         float camY = (float) cameraPos.y;
         float camZ = (float) cameraPos.z;
-
-        // 视图矩阵：LAST 事件里 ctx.matrixStack() 已被 pop 回单位矩阵（原版靠 chunkOffset 处理相机平移），
-        // 因此这里直接用相机 pitch/yaw 构造旋转，再右乘相机平移，得到严格的 R * T(-cameraPos)。
         float pitch = ctx.camera().getPitch();
         float yaw = ctx.camera().getYaw();
         Matrix4f view = new Matrix4f()
@@ -101,8 +88,15 @@ public final class OreOverlayRenderer {
         int r = Math.max(1, Math.min(32, showRadius));
         Frustum frustum = ctx.frustum();
 
-        // 1) 收集需要显示/重建的区块
         List<Entry> toDraw = new ArrayList<>();
+
+        if (pointMode) {
+            // 点模式：收集可见范围内所有矿点，按「同矿种 + 连通关系」跨区块合并成一个簇，再画 2D 圆点
+            buildScreenPointMarkers(resolver, centerCx, centerCz, r, view, projection,
+                    pointLabelDistance, enabledKinds);
+            return; // 点模式完全不使用 VBO
+        }
+
         for (int dx = -r; dx <= r; dx++) {
             for (int dz = -r; dz <= r; dz++) {
                 int cx = centerCx + dx;
@@ -121,15 +115,20 @@ public final class OreOverlayRenderer {
                     entries.put(chunkPos, entry);
                 }
                 entry.lastSeenFrame = frame;
-                // 把线宽/样式/透明度编码进版本号，改动滑条后立即重建（不用等数据变）
-                long styleHash = (style.hashCode() * 31L) ^ (renderMode.hashCode() * 7L) ^ Math.round(lineThickness * 10000f) ^ (Math.round(fillAlpha * 1000f) << 24);
+                long styleHash = (style.hashCode() * 31L) ^ (renderMode.hashCode() * 7L)
+                        ^ Math.round(lineThickness * 10000f) ^ (Math.round(fillAlpha * 1000f) << 24);
                 long wantVersion = (((long) versionKey) << 32) ^ (data.totalCount() + data.hashCode() * 7L) ^ (styleHash * 31L);
                 if (entry.dataVersion != wantVersion) {
-                    OreRenderPipeline.OreAt neighbor = (x, y, z) -> findOreAt(data, resolver, x, y, z);
-                    entry.marks.clear();
-                    OreRenderPipeline.rebuild(entry.buffers, data, fillAlpha, lineThickness, style, renderMode, neighbor, entry.marks);
+                    final java.util.Map<Long, OreKind> nbCache = new java.util.HashMap<>();
+                    OreRenderPipeline.OreAt neighbor = (x, y, z) -> {
+                        long k = (((long) x & 0x3FFFFFFL) << 38) | (((long) z & 0x3FFFFFFL) << 12) | ((long) y & 0xFFFL);
+                        if (nbCache.containsKey(k)) return nbCache.get(k);
+                        OreKind v = findOreAt(data, resolver, x, y, z);
+                        nbCache.put(k, v);
+                        return v;
+                    };
+                    OreRenderPipeline.rebuild(entry.buffers, data, fillAlpha, lineThickness, style, renderMode, neighbor, null);
                     entry.dataVersion = wantVersion;
-                    entry.oreCount = data.totalCount();
                 }
                 if (frustum != null) {
                     Box box = new Box(cx << 4, Math.max(minY, -64), cz << 4,
@@ -140,7 +139,6 @@ public final class OreOverlayRenderer {
             }
         }
 
-        // 2) 清理长时间没出现的缓冲区（防止远离后显存泄漏）
         if ((frame & 63) == 0) {
             entries.entrySet().removeIf(e -> {
                 if (frame - e.getValue().lastSeenFrame > 200) {
@@ -156,92 +154,164 @@ public final class OreOverlayRenderer {
             return;
         }
 
-        // 3) 绘制：关闭深度测试实现隔墙可见，先填充后描边
-        boolean faceMode = "FACE".equals(renderMode);
-        boolean pointMode = "POINT".equals(style);
+        // 严格模式：面渲染只画面，边框渲染只画线
         float[] prevColor = RenderSystem.getShaderColor();
         RenderSystem.setShader(GameRenderer::getPositionColorProgram);
         RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
         RenderSystem.disableDepthTest();
-        RenderSystem.enableCull(); // 只画朝向我们的面，去掉背面重叠造成的模糊
-        if (!faceMode && !pointMode) RenderSystem.disableCull();
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.depthMask(false);
 
-        if (fillAlpha > 0.001f || faceMode || pointMode) {
+        if (faceMode) {
+            RenderSystem.enableCull(); // 开启背面剔除减少重复绘制
+            RenderSystem.disableBlend(); // 面半透明靠 alpha 写入而非叠加混色？保留透明叠加才像半透明
+            RenderSystem.enableBlend();
+            RenderSystem.defaultBlendFunc();
+            RenderSystem.depthMask(false);
             for (Entry e : toDraw) {
                 if (e.buffers.fill != null) {
                     e.buffers.fill.bind();
                     e.buffers.fill.draw(view, projection, GameRenderer.getPositionColorProgram());
                 }
             }
-        }
-        RenderSystem.depthMask(true);
-        RenderSystem.disableBlend();
-        for (Entry e : toDraw) {
-            if (e.buffers.lines != null) {
-                e.buffers.lines.bind();
-                e.buffers.lines.draw(view, projection, GameRenderer.getPositionColorProgram());
+            RenderSystem.depthMask(true);
+            RenderSystem.disableBlend();
+            RenderSystem.enableCull();
+        } else {
+            RenderSystem.disableBlend();
+            RenderSystem.disableCull();
+            for (Entry e : toDraw) {
+                if (e.buffers.lines != null) {
+                    e.buffers.lines.bind();
+                    e.buffers.lines.draw(view, projection, GameRenderer.getPositionColorProgram());
+                }
             }
         }
         VertexBuffer.unbind();
 
-        // 点模式：把距离内的矿簇标签投影成 2D 屏幕坐标，交给 HudRenderCallback 用 2D 文字画（类 Xaero 标点名字）
-        screenLabels.clear();
-        if (pointMode && pointLabelDistance > 0) {
-            projectPointLabels(toDraw, projection, view, pointLabelDistance);
-        }
-
-        // 4) 恢复状态
         RenderSystem.depthMask(true);
         RenderSystem.enableDepthTest();
         RenderSystem.enableCull();
         RenderSystem.disableBlend();
         RenderSystem.setShaderColor(prevColor[0], prevColor[1], prevColor[2], prevColor[3]);
         lastBufferCount = entries.size();
-        if (!loggedFirstDraw && !toDraw.isEmpty()) {
-            loggedFirstDraw = true;
-            org.slf4j.LoggerFactory.getLogger("OOX-Render").info(
-                "[OOX] 开始绘制: 可见区块 {} 个, camPos=({}, {}, {}), view0=({}, {}, {}, {})",
-                toDraw.size(), cameraPos.x, cameraPos.y, cameraPos.z,
-                view.m00(), view.m10(), view.m20(), view.m30());
-        }
     }
-    private void projectPointLabels(List<Entry> entries, Matrix4f projection, Matrix4f view, int maxDist) {
+
+    /**
+     * 点模式：收集玩家周围所有可见区块的矿点（按矿种聚合），用 26 邻域并查集合并成跨区块矿簇，
+     * 把每个簇的几何中心投影到屏幕 2D 坐标，生成圆点 + 数量标签（同坐标基准，永远不会跑地下）。
+     */
+    private void buildScreenPointMarkers(DataResolver resolver, int centerCx, int centerCz, int r,
+                                         Matrix4f view, Matrix4f projection, int pointLabelDistance,
+                                         boolean[] enabledKinds) {
         net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
         double camX = mc.gameRenderer.getCamera().getPos().x;
         double camY = mc.gameRenderer.getCamera().getPos().y;
         double camZ = mc.gameRenderer.getCamera().getPos().z;
-        double maxD2 = (double) maxDist * maxDist;
         int sw = mc.getWindow().getScaledWidth();
         int sh = mc.getWindow().getScaledHeight();
+        // 屏幕高度一半 / tan(fov/2) 近似焦距像素（缩放后像素），使圆点半径严格随距离缩小
+        float projScale = projection.m11();
+        float focalPx = 0.5f * sh * projScale;
+        double maxLabelD2 = (double) pointLabelDistance * pointLabelDistance;
         org.joml.Matrix4f pv = new Matrix4f(projection).mul(view);
         org.joml.Vector4f v = new org.joml.Vector4f();
 
-        for (Entry e : entries) {
-            for (OreRenderPipeline.ClusterMark m : e.marks) {
-                double dx = (m.x + 0.5) - camX;
-                double dy = (m.y + 0.5) - camY;
-                double dz = (m.z + 0.5) - camZ;
-                if (dx * dx + dy * dy + dz * dz > maxD2) continue; // 远处只留点，不显示数字
+        for (OreKind kind : OreKind.values()) {
+            if (!enabledKinds[kind.ordinal()]) continue;
+            List<int[]> pts = new ArrayList<>();
+            java.util.HashSet<Long> seenPos = new java.util.HashSet<>();
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    int cx = centerCx + dx, cz = centerCz + dz;
+                    ChunkOreData d = resolver.resolve(net.minecraft.util.math.ChunkPos.toLong(cx, cz), cx, cz);
+                    if (d == null) continue;
+                    List<ChunkOreData.OrePos> list = d.byKind.get(kind);
+                    if (list == null) continue;
+                    for (ChunkOreData.OrePos p : list) {
+                        long k = (((long) p.x & 0x3FFFFFFL) << 38) | (((long) p.z & 0x3FFFFFFL) << 12) | ((long) p.y & 0xFFFL);
+                        if (seenPos.add(k)) pts.add(new int[]{p.x, p.y, p.z});
+                    }
+                }
+            }
+            if (pts.isEmpty()) continue;
+            int n = pts.size();
+            boolean[] vis = new boolean[n];
+            Map<Long, Integer> idx = new HashMap<>(n * 2);
+            for (int i = 0; i < n; i++) {
+                int[] p = pts.get(i);
+                idx.put((((long) p[0] & 0x3FFFFFFL) << 38) | (((long) p[2] & 0x3FFFFFFL) << 12) | ((long) p[1] & 0xFFFL), i);
+            }
+            int[] queue = new int[n];
+            for (int i = 0; i < n; i++) {
+                if (vis[i]) continue;
+                vis[i] = true;
+                int head = 0, tail = 0;
+                queue[tail++] = i;
+                long sumX = 0, sumY = 0, sumZ = 0;
+                while (head < tail) {
+                    int[] p = pts.get(queue[head++]);
+                    sumX += p[0]; sumY += p[1]; sumZ += p[2];
+                    for (int ox = -1; ox <= 1; ox++) {
+                        for (int oy = -1; oy <= 1; oy++) {
+                            for (int oz = -1; oz <= 1; oz++) {
+                                if (ox == 0 && oy == 0 && oz == 0) continue;
+                                long k = (((long) (p[0] + ox) & 0x3FFFFFFL) << 38)
+                                        | (((long) (p[2] + oz) & 0x3FFFFFFL) << 12)
+                                        | ((long) (p[1] + oy) & 0xFFFL);
+                                Integer ni = idx.get(k);
+                                if (ni != null && !vis[ni]) {
+                                    vis[ni] = true;
+                                    queue[tail++] = ni;
+                                }
+                            }
+                        }
+                    }
+                }
+                float cxw = (float) ((double) sumX / tail + 0.5);
+                float cyw = (float) ((double) sumY / tail + 0.5);
+                float czw = (float) ((double) sumZ / tail + 0.5);
 
-                // 在点的正上方 1.0 格位置投影（点在 0.5 格中心，标签高一点）
-                v.set((float) dx, (float) dy + 1.1f, (float) dz, 1.0f);
+                double dx = cxw - camX, dy = cyw - camY, dz = czw - camZ;
+                double dist2 = dx * dx + dy * dy + dz * dz;
+                double dist = Math.sqrt(dist2);
+
+                // 把点的中心投影到相机空间（view = R * T(-cam)）再乘 projection，拿到精确的屏幕像素坐标
+                v.set(cxw - (float) camX, cyw - (float) camY, czw - (float) camZ, 1.0f);
                 v.mul(pv);
-                if (v.w <= 0.001f) continue; // 在相机背后
+                if (v.w <= 0.05f) continue; // 在身后
                 float nx = v.x / v.w, ny = v.y / v.w;
-                if (nx < -1.1f || nx > 1.1f || ny < -1.1f || ny > 1.1f) continue; // 屏幕外
+                if (nx < -1.05f || nx > 1.05f || ny < -1.05f || ny > 1.1f) continue; // 屏幕外
+
+                // GUI 缩放后的像素坐标（DrawContext 用的是 scaled 像素，此处 pv 投影出来就是 -1..1 NDC，转成 scaled 像素即可）
                 float sx = (nx * 0.5f + 0.5f) * sw;
                 float sy = (-ny * 0.5f + 0.5f) * sh;
-                screenLabels.add(new ScreenLabel(sx, sy, String.valueOf(m.count), m.kind.rgb));
+
+                // 半径：近处约 5 个屏幕像素，远处按比例缩小，最小 1.5 像素
+                float radiusPx = Math.max(1.5f, Math.min(7.0f, (float) (0.45 * focalPx / dist)));
+
+                String label = null;
+                float labelY = sy - 12;
+                if (pointLabelDistance > 0 && dist2 <= maxLabelD2) {
+                    label = String.valueOf(tail);
+                    // 标签底边紧贴圆点上方 3 像素（文字高 9 像素，所以顶部 = sy - radius - 12）
+                    labelY = sy - radiusPx - 12f;
+                }
+                pointMarkers.add(new PointMarker(sx, sy, radiusPx, kind.rgb, label, labelY));
+            }
+        }
+
+        // 屏幕防重叠：太靠近的点，只保留最靠近玩家优先的标签（点本身全部画）
+        // 简单处理：标签按屏幕格子去重（同 16x10 格内只留第一个）
+        java.util.Set<Long> occupied = new java.util.HashSet<>();
+        for (int i = 0; i < pointMarkers.size(); i++) {
+            PointMarker m = pointMarkers.get(i);
+            if (m.label == null) continue;
+            long cell = (long) ((int) (m.sx / 16)) * 100000L + (int) (m.labelY / 10);
+            if (!occupied.add(cell)) {
+                pointMarkers.set(i, new PointMarker(m.sx, m.sy, m.radiusPx, m.rgb, null, m.labelY));
             }
         }
     }
 
-    private static boolean loggedFirstDraw = false;
-
-    /** 跨区块查询某格是否为矿：先查本区块快照，再查相邻区块解析结果。 */
     private OreKind findOreAt(ChunkOreData local, DataResolver resolver, int x, int y, int z) {
         OreKind inLocal = oreInData(local, x, y, z);
         if (inLocal != null) return inLocal;
@@ -254,7 +324,7 @@ public final class OreOverlayRenderer {
 
     private OreKind oreInData(ChunkOreData d, int x, int y, int z) {
         if (d == null) return null;
-        for (java.util.List<ChunkOreData.OrePos> list : d.byKind.values()) {
+        for (List<ChunkOreData.OrePos> list : d.byKind.values()) {
             for (ChunkOreData.OrePos p : list) {
                 if (p.x == x && p.y == y && p.z == z) return p.kind;
             }

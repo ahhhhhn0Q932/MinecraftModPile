@@ -39,6 +39,31 @@ public class OreOutlineXray implements ClientModInitializer {
     public static final String MOD_ID = "ore_outline_xray";
 
     private static OoxConfig config;
+    private static final net.minecraft.util.Identifier POINT_TEX_ID = new net.minecraft.util.Identifier(MOD_ID, "circle_dot.png");
+    private static boolean pointTexRegistered = false;
+
+    private static void ensurePointTexture() {
+        if (pointTexRegistered) return;
+        pointTexRegistered = true;
+        try {
+            int sz = 64;
+            net.minecraft.client.texture.NativeImage img = new net.minecraft.client.texture.NativeImage(sz, sz, true);
+            float c = (sz - 1) / 2f, rad = sz / 2f - 1.5f;
+            for (int y = 0; y < sz; y++) {
+                for (int x = 0; x < sz; x++) {
+                    float d = (float) Math.sqrt((x - c) * (x - c) + (y - c) * (y - c));
+                    int a = d <= rad - 1.2f ? 255 : (d >= rad + 0.5f ? 0 : (int) ((rad + 0.5f - d) / 1.7f * 255f));
+                    // NativeImage ABGR（低位 A, B, G, R）原生序用 rgba
+                    int rgba = ((a & 0xFF) << 24) | (0xFF << 16) | (0xFF << 8) | 0xFF;
+                    img.setColor(x, y, rgba);
+                }
+            }
+            net.minecraft.client.texture.NativeImageBackedTexture tex = new net.minecraft.client.texture.NativeImageBackedTexture(img);
+            MinecraftClient.getInstance().getTextureManager().registerDynamicTexture(POINT_TEX_ID.getPath(), tex);
+        } catch (Throwable t) {
+            LOGGER.warn("[OOX] 创建圆点贴图失败，回退方形", t);
+        }
+    }
     private static final ScanCoordinator scanner = new ScanCoordinator();
     private static final PredictionCoordinator predictor = new PredictionCoordinator();
     private static final OreOverlayRenderer overlay = new OreOverlayRenderer();
@@ -117,16 +142,27 @@ public class OreOutlineXray implements ClientModInitializer {
             MinecraftClient client = MinecraftClient.getInstance();
             if (client.player == null) return;
 
-            // 1) 点模式的 2D 屏幕标签（无论 HUD 开没开都画，只要透视开着且是点模式）
+            // 1) 点模式的 2D 圆点 + 上方数字（同一屏幕坐标基准，圆点永远圆、数字紧贴点上方）
             if (config.enabled && "POINT".equals(config.outlineStyle)) {
-                for (dev.oox.render.OreOverlayRenderer.ScreenLabel lb : overlay.screenLabels()) {
-                    int tw = client.textRenderer.getWidth(lb.text);
-                    int x = Math.round(lb.x) - tw / 2;
-                    int y = Math.round(lb.y);
-                    // 亮白字 + 淡色外框（与矿点彩色区分），黑色描边保证暗处清晰
-                    drawContext.fill(x - 3, y - 2, x + tw + 3, y + 10, 0xB0101010);
-                    drawContext.fill(x - 3, y - 2, x + tw + 3, y - 1, 0xFF000000 | lb.accentRgb);
-                    drawContext.drawTextWithShadow(client.textRenderer, Text.literal(lb.text), x, y, 0xFFFFFF);
+                ensurePointTexture();
+                for (dev.oox.render.OreOverlayRenderer.PointMarker m : overlay.pointMarkers()) {
+                    int cx = Math.round(m.sx);
+                    int cy = Math.round(m.sy);
+                    int size = Math.max(3, Math.round(m.radiusPx * 2f));
+                    // 画白色圆形贴图并用 ColorModulator 乘出矿种颜色（RenderSystem.setShaderColor）
+                    float r = ((m.rgb >> 16) & 0xFF) / 255f;
+                    float g = ((m.rgb >> 8) & 0xFF) / 255f;
+                    float b = (m.rgb & 0xFF) / 255f;
+                    com.mojang.blaze3d.systems.RenderSystem.setShaderColor(r, g, b, 1f);
+                    drawContext.drawTexture(POINT_TEX_ID, cx - size / 2, cy - size / 2, 0, 0, size, size, 64, 64);
+                    com.mojang.blaze3d.systems.RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
+                    if (m.label != null) {
+                        int tw = client.textRenderer.getWidth(m.label);
+                        int tx = Math.round(m.sx) - tw / 2;
+                        int ty = Math.round(m.labelY);
+                        // 纯 2D 白字带黑描边（不加黑底块遮挡），颜色与彩色圆点自然区分
+                        drawContext.drawTextWithShadow(client.textRenderer, Text.literal(m.label), tx, ty, 0xFFFFFF);
+                    }
                 }
             }
 
@@ -247,6 +283,7 @@ public class OreOutlineXray implements ClientModInitializer {
         scanner.setScanRadius(config.scanRadiusChunks);
         scanner.setEnabledKinds(enabledKinds());
         predictor.setEnabledKinds(enabledKinds());
+        overlay.clear();
         sessionDirty = true;
         if (predictor.session() != null && predictor.session().ctx != null) {
             predictor.session().clearCaches();
