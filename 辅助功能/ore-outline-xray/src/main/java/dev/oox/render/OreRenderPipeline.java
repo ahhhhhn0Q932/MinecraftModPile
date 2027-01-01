@@ -68,12 +68,13 @@ public final class OreRenderPipeline {
         boolean faceMode = "FACE".equals(renderMode) && !"POINT".equals(style);
         boolean pointMode = "POINT".equals(style);
 
-        Tessellator tess = Tessellator.getInstance();
-        BufferBuilder fillBb = tess.getBuffer();
+        // 注意：Tessellator.getBuffer() 是共享实例，同时 begin 两个会报 Already building!。
+        // 因此为填充和描边分别使用独立的 BufferBuilder。
+        BufferBuilder fillBb = new BufferBuilder(512 * 1024);
         fillBb.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
         boolean hasFill = false;
 
-        BufferBuilder lineBb = tess.getBuffer();
+        BufferBuilder lineBb = new BufferBuilder(512 * 1024);
         lineBb.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
 
         if (pointMode) {

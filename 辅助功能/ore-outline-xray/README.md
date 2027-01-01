@@ -1,7 +1,7 @@
 # OreOutline Xray（矿石线框透视）
 
 > 目标版本：**Minecraft 1.20.1** · 加载器：**Fabric** · 渲染兼容：**Sodium 0.5.x（同时兼容无 Sodium 原版渲染）**
-> 当前状态：**v0.1.0 已构建出 jar（`build/libs/ore-outline-xray-0.1.7.jar`），未做游戏内实测**
+> 当前状态：**v0.1.0 已构建出 jar（`build/libs/ore-outline-xray-0.1.8.jar`），未做游戏内实测**
 
 详细方案见 **[docs/方案报告.md](./docs/方案报告.md)**。
 
@@ -48,10 +48,10 @@
 ## 构建
 ```bash
 GRADLE_USER_HOME=<缓存目录> gradle build
-# 产物：build/libs/ore-outline-xray-0.1.7.jar
+# 产物：build/libs/ore-outline-xray-0.1.8.jar
 ```
 依赖：JDK 17、Fabric Loom 1.7.4、fabric-api（运行时必装）。ModMenu 与 Cloth Config 在 `fabric.mod.json` 中声明为 `suggests`（可选），编译期仅 `modCompileOnly` 引用。
 
 ## 安装
-直接下载已构建好的 jar（无需自己编译）：[`releases/ore-outline-xray-0.1.7.jar`](./releases/ore-outline-xray-0.1.7.jar)（放在 `.minecraft/mods/` 即可）。
-也可以自己编译，把 `build/libs/ore-outline-xray-0.1.7.jar` 放进 `.minecraft/mods/`，需要 Fabric Loader ≥0.15 与 Fabric API。
+直接下载已构建好的 jar（无需自己编译）：[`releases/ore-outline-xray-0.1.8.jar`](./releases/ore-outline-xray-0.1.8.jar)（放在 `.minecraft/mods/` 即可）。
+也可以自己编译，把 `build/libs/ore-outline-xray-0.1.8.jar` 放进 `.minecraft/mods/`，需要 Fabric Loader ≥0.15 与 Fabric API。
