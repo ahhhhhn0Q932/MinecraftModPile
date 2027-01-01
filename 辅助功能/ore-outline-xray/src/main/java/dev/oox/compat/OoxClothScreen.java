@@ -188,7 +188,91 @@ public final class OoxClothScreen {
                     .setSaveConsumer(v -> c.setOreEnabled(kind.id, v)).build());
         }
 
+        // ==================== 6. 快捷键（组合键，不占用原版单键） ====================
+        ConfigCategory keysCat = builder.getOrCreateCategory(Text.literal("⑥ 快捷键（支持 Alt/Ctrl/Shift 组合）"));
+        keysCat.addEntry(eb.startTextDescription(Text.literal(
+                "组合快捷键不占用原版单键位，不会与别的 Mod 抢键。下方可自由修改修饰键与按键；选「无（单键触发）」即恢复纯单键（如 V）。")).build());
+        addComboEntries(keysCat, eb, "开关透视", dev.oox.keybind.OoxKeybinds.toggleCombo);
+        addComboEntries(keysCat, eb, "轮换渲染样式", dev.oox.keybind.OoxKeybinds.renderCombo);
+        addComboEntries(keysCat, eb, "轮换搜索模式", dev.oox.keybind.OoxKeybinds.searchCombo);
+        addComboEntries(keysCat, eb, "切换边框/面", dev.oox.keybind.OoxKeybinds.borderFaceCombo);
+
         return builder.build();
+    }
+
+    private static void addComboEntries(ConfigCategory cat, ConfigEntryBuilder eb, String label,
+                                        dev.oox.keybind.OoxKeybinds.Combo combo) {
+        cat.addEntry(eb.startEnumSelector(Text.literal(label + " - 修饰键"), ModChoice.class, ModChoice.ofMask(combo.modifierMask))
+                .setDefaultValue(ModChoice.ofMask(combo.modifierMask))
+                .setSaveConsumer(v -> { combo.modifierMask = v.mask; dev.oox.keybind.OoxKeybinds.save(); }).build());
+        cat.addEntry(eb.startEnumSelector(Text.literal(label + " - 按键"), KeyChoice.class, KeyChoice.ofCode(combo.keyCode))
+                .setDefaultValue(KeyChoice.ofCode(combo.keyCode))
+                .setSaveConsumer(v -> { combo.keyCode = v.code; dev.oox.keybind.OoxKeybinds.save(); }).build());
+    }
+
+    public enum ModChoice {
+        NONE(0, "无（单键触发）"),
+        ALT(1, "Alt"),
+        CTRL(2, "Ctrl"),
+        SHIFT(4, "Shift"),
+        ALT_SHIFT(5, "Alt + Shift"),
+        CTRL_ALT(3, "Ctrl + Alt"),
+        ALT_CTRL_SHIFT(7, "Alt + Ctrl + Shift");
+
+        final int mask;
+        ModChoice(int mask, String label) { this.mask = mask; this.label = label; }
+        private final String label;
+        static ModChoice ofMask(int m) {
+            for (ModChoice c : values()) if (c.mask == m) return c;
+            return ALT;
+        }
+        @Override public String toString() { return label; }
+    }
+
+    public enum KeyChoice {
+        KEY_V(org.lwjgl.glfw.GLFW.GLFW_KEY_V),
+        KEY_R(org.lwjgl.glfw.GLFW.GLFW_KEY_R),
+        KEY_G(org.lwjgl.glfw.GLFW.GLFW_KEY_G),
+        KEY_B(org.lwjgl.glfw.GLFW.GLFW_KEY_B),
+        KEY_C(org.lwjgl.glfw.GLFW.GLFW_KEY_C),
+        KEY_X(org.lwjgl.glfw.GLFW.GLFW_KEY_X),
+        KEY_Z(org.lwjgl.glfw.GLFW.GLFW_KEY_Z),
+        KEY_N(org.lwjgl.glfw.GLFW.GLFW_KEY_N),
+        KEY_K(org.lwjgl.glfw.GLFW.GLFW_KEY_K),
+        KEY_J(org.lwjgl.glfw.GLFW.GLFW_KEY_J),
+        KEY_U(org.lwjgl.glfw.GLFW.GLFW_KEY_U),
+        KEY_H(org.lwjgl.glfw.GLFW.GLFW_KEY_H),
+        KEY_Y(org.lwjgl.glfw.GLFW.GLFW_KEY_Y),
+        KEY_T(org.lwjgl.glfw.GLFW.GLFW_KEY_T),
+        KEY_O(org.lwjgl.glfw.GLFW.GLFW_KEY_O),
+        KEY_P(org.lwjgl.glfw.GLFW.GLFW_KEY_P),
+        KEY_I(org.lwjgl.glfw.GLFW.GLFW_KEY_I),
+        KEY_F(org.lwjgl.glfw.GLFW.GLFW_KEY_F),
+        KEY_M(org.lwjgl.glfw.GLFW.GLFW_KEY_M),
+        KEY_1(org.lwjgl.glfw.GLFW.GLFW_KEY_1),
+        KEY_2(org.lwjgl.glfw.GLFW.GLFW_KEY_2),
+        KEY_3(org.lwjgl.glfw.GLFW.GLFW_KEY_3),
+        KEY_4(org.lwjgl.glfw.GLFW.GLFW_KEY_4),
+        KEY_5(org.lwjgl.glfw.GLFW.GLFW_KEY_5),
+        KEY_6(org.lwjgl.glfw.GLFW.GLFW_KEY_6),
+        KEY_F6(org.lwjgl.glfw.GLFW.GLFW_KEY_F6),
+        KEY_F7(org.lwjgl.glfw.GLFW.GLFW_KEY_F7),
+        KEY_F8(org.lwjgl.glfw.GLFW.GLFW_KEY_F8),
+        KEY_F9(org.lwjgl.glfw.GLFW.GLFW_KEY_F9),
+        SPACE(org.lwjgl.glfw.GLFW.GLFW_KEY_SPACE),
+        DISABLED(-1);
+
+        final int code;
+        KeyChoice(int code) { this.code = code; }
+        static KeyChoice ofCode(int c) {
+            for (KeyChoice k : values()) if (k.code == c) return k;
+            return DISABLED;
+        }
+        @Override public String toString() {
+            if (this == DISABLED) return "未绑定（禁用）";
+            if (this == SPACE) return "空格";
+            return name().substring(4);
+        }
     }
 
     private static SubCategoryBuilder sub(ConfigEntryBuilder eb, String title, String tip) {
