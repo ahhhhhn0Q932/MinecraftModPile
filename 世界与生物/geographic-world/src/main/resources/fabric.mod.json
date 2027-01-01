@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "geographic_world",
+  "version": "${version}",
+  "name": "更地理的世界 (Geographic World)",
+  "description": "理想地球式板块地形、移动气压带与风平流气候、纬度循环与四季太阳高度、真实天文与月相的地理模拟 Mod。",
+  "authors": ["ahhhhhn0Q932"],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "dev.geow.GeographicWorld"
+    ],
+    "client": [
+      "dev.geow.client.GeographicWorldClient"
+    ],
+    "modmenu": [
+      "dev.geow.client.GeowModMenuIntegration"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.15.0",
+    "minecraft": "1.20.1",
+    "java": ">=17",
+    "fabric-api": "*"
+  },
+  "suggests": {
+    "modmenu": "*",
+    "cloth-config2": "*"
+  }
+}
