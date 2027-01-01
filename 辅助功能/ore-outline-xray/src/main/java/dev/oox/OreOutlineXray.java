@@ -49,13 +49,16 @@ public class OreOutlineXray implements ClientModInitializer {
             int sz = 64;
             net.minecraft.client.texture.NativeImage img = new net.minecraft.client.texture.NativeImage(sz, sz, true);
             float c = (sz - 1) / 2f, rad = sz / 2f - 1.5f;
+            // NativeImage 默认 RGBA：内存字节序是 R, G, B, A，故内存 int (little-endian) = A<<24 | B<<16 | G<<8 | R
             for (int y = 0; y < sz; y++) {
                 for (int x = 0; x < sz; x++) {
-                    float d = (float) Math.sqrt((x - c) * (x - c) + (y - c) * (y - c));
-                    int a = d <= rad - 1.2f ? 255 : (d >= rad + 0.5f ? 0 : (int) ((rad + 0.5f - d) / 1.7f * 255f));
-                    // NativeImage.setColor 接受 ARGB（0xAARRGGBB）并在内部转成 ABGR 存储
-                    int argb = ((a & 0xFF) << 24) | 0x00FFFFFF;
-                    img.setColor(x, y, argb);
+                    float dx = x + 0.5f - sz / 2f, dy = y + 0.5f - sz / 2f;
+                    float d = (float) Math.sqrt(dx * dx + dy * dy);
+                    float rPix = sz / 2f - 0.5f;
+                    float aa = rPix - d + 0.5f; // 边缘 1 像素抗锯齿过渡
+                    int a = aa <= 0f ? 0 : (aa >= 1f ? 255 : Math.round(aa * 255f));
+                    int rgbaMem = ((a & 0xFF) << 24) | (255 << 16) | (255 << 8) | 255;
+                    img.setColor(x, y, rgbaMem);
                 }
             }
             net.minecraft.client.texture.NativeImageBackedTexture tex = new net.minecraft.client.texture.NativeImageBackedTexture(img);
@@ -154,13 +157,18 @@ public class OreOutlineXray implements ClientModInitializer {
                     float r = ((m.rgb >> 16) & 0xFF) / 255f;
                     float g = ((m.rgb >> 8) & 0xFF) / 255f;
                     float b = (m.rgb & 0xFF) / 255f;
-                    com.mojang.blaze3d.systems.RenderSystem.setShaderColor(r, g, b, 1f);
                     if (pointTexId != null) {
-                        drawContext.drawTexture(pointTexId, cx - size / 2, cy - size / 2, 0, 0, size, size, 64, 64);
+                        // 开启混合，让圆贴图的透明边缘真正透明（画出来才是光滑圆而不是方块）
+                        com.mojang.blaze3d.systems.RenderSystem.enableBlend();
+                        com.mojang.blaze3d.systems.RenderSystem.defaultBlendFunc();
+                        com.mojang.blaze3d.systems.RenderSystem.setShaderColor(r, g, b, 1f);
+                        // 显式用 (x, y, width, height, u, v, regionW, regionH, texW, texH) 重载，避免参数歧义
+                        drawContext.drawTexture(pointTexId, cx - size / 2, cy - size / 2, size, size, 0f, 0f, size, size, size, size);
+                        com.mojang.blaze3d.systems.RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
+                        com.mojang.blaze3d.systems.RenderSystem.disableBlend();
                     } else {
                         drawContext.fill(cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2, 0xFF000000 | m.rgb);
                     }
-                    com.mojang.blaze3d.systems.RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
                     if (m.label != null) {
                         int tw = client.textRenderer.getWidth(m.label);
                         int tx = Math.round(m.sx) - tw / 2;
