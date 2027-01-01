@@ -36,9 +36,21 @@ public final class OreOverlayRenderer {
         long dataVersion = Long.MIN_VALUE;
         int oreCount = -1;
         long lastSeenFrame = -1;
+        final java.util.List<OreRenderPipeline.ClusterMark> marks = new java.util.ArrayList<>();
     }
 
     private final Map<Long, Entry> entries = new HashMap<>();
+    /** 点模式本帧待画的 2D 屏幕标签（x, y 为缩放后屏幕像素，label 文本，rgb 强调色） */
+    public static final class ScreenLabel {
+        public final float x, y;
+        public final String text;
+        public final int accentRgb;
+        public ScreenLabel(float x, float y, String text, int accentRgb) {
+            this.x = x; this.y = y; this.text = text; this.accentRgb = accentRgb;
+        }
+    }
+    private final List<ScreenLabel> screenLabels = new java.util.ArrayList<>();
+    public List<ScreenLabel> screenLabels() { return screenLabels; }
     private long frame;
     private int lastBufferCount;
 
@@ -47,6 +59,7 @@ public final class OreOverlayRenderer {
     public void clear() {
         for (Entry e : entries.values()) e.buffers.close();
         entries.clear();
+        screenLabels.clear();
         lastBufferCount = 0;
     }
 
@@ -62,7 +75,8 @@ public final class OreOverlayRenderer {
      * @param outlineOnly  是否只画描边
      */
     public void render(WorldRenderContext ctx, DataResolver resolver, int versionKey,
-                       int showRadius, float fillAlpha, float lineThickness, String style,
+                       int showRadius, float fillAlpha, float lineThickness, String style, String renderMode,
+                       int pointLabelDistance,
                        int minY, int maxY, boolean[] enabledKinds) {
         if (ctx.world() == null || ctx.camera() == null) return;
         frame++;
@@ -108,11 +122,12 @@ public final class OreOverlayRenderer {
                 }
                 entry.lastSeenFrame = frame;
                 // 把线宽/样式/透明度编码进版本号，改动滑条后立即重建（不用等数据变）
-                long styleHash = (style.hashCode() * 31L) ^ Math.round(lineThickness * 10000f) ^ (Math.round(fillAlpha * 1000f) << 24);
+                long styleHash = (style.hashCode() * 31L) ^ (renderMode.hashCode() * 7L) ^ Math.round(lineThickness * 10000f) ^ (Math.round(fillAlpha * 1000f) << 24);
                 long wantVersion = (((long) versionKey) << 32) ^ (data.totalCount() + data.hashCode() * 7L) ^ (styleHash * 31L);
                 if (entry.dataVersion != wantVersion) {
                     OreRenderPipeline.OreAt neighbor = (x, y, z) -> findOreAt(data, resolver, x, y, z);
-                    OreRenderPipeline.rebuild(entry.buffers, data, fillAlpha, lineThickness, style, neighbor);
+                    entry.marks.clear();
+                    OreRenderPipeline.rebuild(entry.buffers, data, fillAlpha, lineThickness, style, renderMode, neighbor, entry.marks);
                     entry.dataVersion = wantVersion;
                     entry.oreCount = data.totalCount();
                 }
@@ -142,19 +157,24 @@ public final class OreOverlayRenderer {
         }
 
         // 3) 绘制：关闭深度测试实现隔墙可见，先填充后描边
+        boolean faceMode = "FACE".equals(renderMode);
+        boolean pointMode = "POINT".equals(style);
         float[] prevColor = RenderSystem.getShaderColor();
         RenderSystem.setShader(GameRenderer::getPositionColorProgram);
         RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
         RenderSystem.disableDepthTest();
-        RenderSystem.disableCull();
+        RenderSystem.enableCull(); // 只画朝向我们的面，去掉背面重叠造成的模糊
+        if (!faceMode && !pointMode) RenderSystem.disableCull();
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
         RenderSystem.depthMask(false);
 
-        for (Entry e : toDraw) {
-            if (e.buffers.fill != null) {
-                e.buffers.fill.bind();
-                e.buffers.fill.draw(view, projection, GameRenderer.getPositionColorProgram());
+        if (fillAlpha > 0.001f || faceMode || pointMode) {
+            for (Entry e : toDraw) {
+                if (e.buffers.fill != null) {
+                    e.buffers.fill.bind();
+                    e.buffers.fill.draw(view, projection, GameRenderer.getPositionColorProgram());
+                }
             }
         }
         RenderSystem.depthMask(true);
@@ -166,6 +186,12 @@ public final class OreOverlayRenderer {
             }
         }
         VertexBuffer.unbind();
+
+        // 点模式：把距离内的矿簇标签投影成 2D 屏幕坐标，交给 HudRenderCallback 用 2D 文字画（类 Xaero 标点名字）
+        screenLabels.clear();
+        if (pointMode && pointLabelDistance > 0) {
+            projectPointLabels(toDraw, projection, view, pointLabelDistance);
+        }
 
         // 4) 恢复状态
         RenderSystem.depthMask(true);
@@ -182,6 +208,37 @@ public final class OreOverlayRenderer {
                 view.m00(), view.m10(), view.m20(), view.m30());
         }
     }
+    private void projectPointLabels(List<Entry> entries, Matrix4f projection, Matrix4f view, int maxDist) {
+        net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
+        double camX = mc.gameRenderer.getCamera().getPos().x;
+        double camY = mc.gameRenderer.getCamera().getPos().y;
+        double camZ = mc.gameRenderer.getCamera().getPos().z;
+        double maxD2 = (double) maxDist * maxDist;
+        int sw = mc.getWindow().getScaledWidth();
+        int sh = mc.getWindow().getScaledHeight();
+        org.joml.Matrix4f pv = new Matrix4f(projection).mul(view);
+        org.joml.Vector4f v = new org.joml.Vector4f();
+
+        for (Entry e : entries) {
+            for (OreRenderPipeline.ClusterMark m : e.marks) {
+                double dx = (m.x + 0.5) - camX;
+                double dy = (m.y + 0.5) - camY;
+                double dz = (m.z + 0.5) - camZ;
+                if (dx * dx + dy * dy + dz * dz > maxD2) continue; // 远处只留点，不显示数字
+
+                // 在点的正上方 1.0 格位置投影（点在 0.5 格中心，标签高一点）
+                v.set((float) dx, (float) dy + 1.1f, (float) dz, 1.0f);
+                v.mul(pv);
+                if (v.w <= 0.001f) continue; // 在相机背后
+                float nx = v.x / v.w, ny = v.y / v.w;
+                if (nx < -1.1f || nx > 1.1f || ny < -1.1f || ny > 1.1f) continue; // 屏幕外
+                float sx = (nx * 0.5f + 0.5f) * sw;
+                float sy = (-ny * 0.5f + 0.5f) * sh;
+                screenLabels.add(new ScreenLabel(sx, sy, String.valueOf(m.count), m.kind.rgb));
+            }
+        }
+    }
+
     private static boolean loggedFirstDraw = false;
 
     /** 跨区块查询某格是否为矿：先查本区块快照，再查相邻区块解析结果。 */

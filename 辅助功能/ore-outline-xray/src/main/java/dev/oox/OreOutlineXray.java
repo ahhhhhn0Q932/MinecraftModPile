@@ -102,9 +102,23 @@ public class OreOutlineXray implements ClientModInitializer {
         });
 
         HudRenderCallback.EVENT.register((drawContext, tickDelta) -> {
-            if (config == null || !config.showHud) return;
             MinecraftClient client = MinecraftClient.getInstance();
             if (client.player == null) return;
+
+            // 1) 点模式的 2D 屏幕标签（无论 HUD 开没开都画，只要透视开着且是点模式）
+            if (config.enabled && "POINT".equals(config.outlineStyle)) {
+                for (dev.oox.render.OreOverlayRenderer.ScreenLabel lb : overlay.screenLabels()) {
+                    int tw = client.textRenderer.getWidth(lb.text);
+                    int x = Math.round(lb.x) - tw / 2;
+                    int y = Math.round(lb.y);
+                    // 亮白字 + 淡色外框（与矿点彩色区分），黑色描边保证暗处清晰
+                    drawContext.fill(x - 3, y - 2, x + tw + 3, y + 10, 0xB0101010);
+                    drawContext.fill(x - 3, y - 2, x + tw + 3, y - 1, 0xFF000000 | lb.accentRgb);
+                    drawContext.drawTextWithShadow(client.textRenderer, Text.literal(lb.text), x, y, 0xFFFFFF);
+                }
+            }
+
+            if (!config.showHud) return;
             String line1 = (config.enabled ? "OOX[开] " : "OOX[关] ") + config.mode + " | 扫描 " + scanner.scannedCount()
                     + " | 预测 " + predictor.store().size()
                     + " | 队列 " + (scanner.pendingCount() + predictor.pendingCount());
@@ -126,7 +140,6 @@ public class OreOutlineXray implements ClientModInitializer {
     private static int clientPlayerBlockTickHash() {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc.player == null) return 0;
-        // 玩家每移动 4 格变化一次哈希，触发范围过滤后的缓存重建
         return (mc.player.getBlockX() >> 2) * 73856093 ^ (mc.player.getBlockY() >> 2) * 19349663 ^ (mc.player.getBlockZ() >> 2) * 83492791;
     }
 

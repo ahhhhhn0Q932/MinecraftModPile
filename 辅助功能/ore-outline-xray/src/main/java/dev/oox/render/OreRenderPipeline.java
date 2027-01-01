@@ -1,33 +1,46 @@
 package dev.oox.render;
 
-import com.mojang.blaze3d.systems.RenderSystem;
 import dev.oox.data.ChunkOreData;
 import dev.oox.data.OreKind;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import net.minecraft.client.gl.ShaderProgram;
+import java.util.Set;
 import net.minecraft.client.gl.VertexBuffer;
 import net.minecraft.client.render.BufferBuilder;
 import net.minecraft.client.render.Tessellator;
 import net.minecraft.client.render.VertexFormat;
 import net.minecraft.client.render.VertexFormats;
-import net.minecraft.client.util.math.MatrixStack;
-import net.minecraft.util.math.Box;
-import org.joml.Matrix4f;
-import org.joml.Matrix4fc;
 
 /**
- * 渲染层：把每个区块的矿点生成线框 + 半透明填充网格并上传到 VBO。
- * 只使用原版 position_color 着色器，不接触 Sodium 任何内部类。
+ * 渲染管线：把每个区块的矿点按模式生成网格上传到 VBO（不碰 Sodium）。
+ * 模式组合：
+ * - 样式 style：PER_BLOCK 逐方块 / CLUSTER 矿簇贴合描边 / VEIN_BOX 矿簇外接框 / POINT 矿簇中心点
+ * - 呈现 renderMode：BORDER 边框线框 / FACE 面渲染（仅矿簇外露面，提亮高透明，内面不画）
  */
 public final class OreRenderPipeline {
 
-    /** 内缩量，避免填充面与矿方块表面 z-fighting。 */
     private static final float INNER = 0.015f;
 
     private OreRenderPipeline() {}
 
-    /** 区块 VBO 缓存：每个区块 2 个 buffer（填充 + 描边），懒创建。 */
+    @FunctionalInterface
+    public interface OreAt {
+        OreKind get(int x, int y, int z);
+    }
+
+    /** 矿簇标记（点模式用）：中心方块坐标、矿簇数量与矿种。 */
+    public static final class ClusterMark {
+        public final int x, y, z, count;
+        public final OreKind kind;
+
+        public ClusterMark(int x, int y, int z, int count, OreKind kind) {
+            this.x = x; this.y = y; this.z = z; this.count = count; this.kind = kind;
+        }
+    }
+
     public static final class ChunkBuffers {
         public VertexBuffer fill;
         public VertexBuffer lines;
@@ -40,50 +53,87 @@ public final class OreRenderPipeline {
         }
     }
 
-    /**
-     * 构建一个区块的所有矿点几何并上传到 VBO。
-     * 必须在渲染线程调用。
-     */
-    @FunctionalInterface
-    public interface OreAt {
-        OreKind get(int x, int y, int z);
-    }
-
-    /**
-     * @param style PER_BLOCK / CLUSTER / VEIN_BOX（兼容旧值 CHUNK_OUTLINE -> CLUSTER）
-     * @param lookup 跨区块邻居矿点查询（用于矿簇边缘跨区块去内部线）
-     */
     public static void rebuild(ChunkBuffers target, ChunkOreData data,
-                               float fillAlpha, float lineThickness, String style,
-                               OreAt lookup) {
+                               float fillAlpha, float lineThickness, String style, String renderMode,
+                               OreAt lookup, List<ClusterMark> marksOut) {
         if (data == null || data.isEmpty()) {
             if (target.fill != null) { target.fill.close(); target.fill = null; }
             if (target.lines != null) { target.lines.close(); target.lines = null; }
+            if (marksOut != null) marksOut.clear();
             return;
         }
+
+        boolean veinBox = "VEIN_BOX".equals(style);
+        boolean perBlock = "PER_BLOCK".equals(style);
+        boolean faceMode = "FACE".equals(renderMode) && !"POINT".equals(style);
+        boolean pointMode = "POINT".equals(style);
 
         Tessellator tess = Tessellator.getInstance();
         BufferBuilder fillBb = tess.getBuffer();
         fillBb.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
         boolean hasFill = false;
 
-        boolean veinBox = "VEIN_BOX".equals(style);
-        boolean perBlock = "PER_BLOCK".equals(style) || !veinBox && !"CLUSTER".equals(style) && !"CHUNK_OUTLINE".equals(style);
+        BufferBuilder lineBb = tess.getBuffer();
+        lineBb.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
 
-        if (!veinBox && fillAlpha > 0.001f) {
+        if (pointMode) {
             for (Map.Entry<OreKind, List<ChunkOreData.OrePos>> e : data.byKind.entrySet()) {
-                float r = ((e.getKey().rgb >> 16) & 0xFF) / 255f;
-                float g = ((e.getKey().rgb >> 8) & 0xFF) / 255f;
-                float b = (e.getKey().rgb & 0xFF) / 255f;
+                buildClusterPoints(fillBb, lineBb, e.getValue(), e.getKey(), fillAlpha, marksOut);
+                hasFill = fillAlpha > 0.001f || hasFill;
+            }
+        } else if (faceMode) {
+            // 面渲染：仅画矿簇外露面（6 邻域同矿则该面不画），提亮 + 高不透明度
+            for (Map.Entry<OreKind, List<ChunkOreData.OrePos>> e : data.byKind.entrySet()) {
+                OreKind kind = e.getKey();
+                Set<Long> local = localSet(e.getValue());
+                float[] col = unpack(kind.rgb);
+                float fr = col[0] * 0.4f + 0.6f;
+                float fg = col[1] * 0.4f + 0.6f;
+                float fb = col[2] * 0.4f + 0.6f;
+                float fa = Math.max(fillAlpha, 0.55f);
                 for (ChunkOreData.OrePos ore : e.getValue()) {
-                    float x0 = ore.x + INNER, x1 = ore.x + 1 - INNER;
-                    float y0 = ore.y + INNER, y1 = ore.y + 1 - INNER;
-                    float z0 = ore.z + INNER, z1 = ore.z + 1 - INNER;
-                    cube(fillBb, x0, y0, z0, x1, y1, z1, r, g, b, fillAlpha);
+                    drawExposedFaces(fillBb, ore.x, ore.y, ore.z, kind, local, lookup, fr, fg, fb, fa);
                     hasFill = true;
                 }
             }
+        } else {
+            // 边框渲染：是否加半透明填充取决于 fillAlpha
+            if (!veinBox && fillAlpha > 0.001f) {
+                for (Map.Entry<OreKind, List<ChunkOreData.OrePos>> e : data.byKind.entrySet()) {
+                    float[] col = unpack(e.getKey().rgb);
+                    for (ChunkOreData.OrePos ore : e.getValue()) {
+                        cube(fillBb, ore.x + INNER, ore.y + INNER, ore.z + INNER,
+                                ore.x + 1 - INNER, ore.y + 1 - INNER, ore.z + 1 - INNER,
+                                col[0], col[1], col[2], fillAlpha);
+                        hasFill = true;
+                    }
+                }
+            }
+            if (veinBox) {
+                for (Map.Entry<OreKind, List<ChunkOreData.OrePos>> e : data.byKind.entrySet()) {
+                    float[] col = unpack(e.getKey().rgb);
+                    drawVeinBoxes(lineBb, e.getValue(), lineThickness, col[0], col[1], col[2]);
+                }
+            } else if (perBlock) {
+                for (Map.Entry<OreKind, List<ChunkOreData.OrePos>> e : data.byKind.entrySet()) {
+                    float[] col = unpack(e.getKey().rgb);
+                    for (ChunkOreData.OrePos ore : e.getValue()) {
+                        drawPreciseEdges(lineBb, ore.x, ore.y, ore.z, lineThickness, col[0], col[1], col[2]);
+                    }
+                }
+            } else {
+                for (Map.Entry<OreKind, List<ChunkOreData.OrePos>> e : data.byKind.entrySet()) {
+                    OreKind kind = e.getKey();
+                    Set<Long> local = localSet(e.getValue());
+                    float[] col = unpack(kind.rgb);
+                    for (ChunkOreData.OrePos ore : e.getValue()) {
+                        drawClusterEdges(lineBb, ore.x, ore.y, ore.z, lineThickness, col[0], col[1], col[2],
+                                kind, local, lookup);
+                    }
+                }
+            }
         }
+
         BufferBuilder.BuiltBuffer fillBuilt = fillBb.endNullable();
         if (fillBuilt != null) {
             if (hasFill) {
@@ -97,35 +147,6 @@ public final class OreRenderPipeline {
         }
         if (!hasFill && target.fill != null) { target.fill.close(); target.fill = null; }
 
-        BufferBuilder lineBb = tess.getBuffer();
-        lineBb.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
-
-        if (veinBox) {
-            // 矿簇外接框：按连通分量（26 邻域）画整体外接盒，最省顶点
-            for (Map.Entry<OreKind, List<ChunkOreData.OrePos>> e : data.byKind.entrySet()) {
-                float[] col = unpack(e.getKey().rgb);
-                drawVeinBoxes(lineBb, e.getValue(), lineThickness, col[0], col[1], col[2]);
-            }
-        } else if (perBlock) {
-            for (Map.Entry<OreKind, List<ChunkOreData.OrePos>> e : data.byKind.entrySet()) {
-                float[] col = unpack(e.getKey().rgb);
-                for (ChunkOreData.OrePos ore : e.getValue()) {
-                    drawEdges(lineBb, ore.x, ore.y, ore.z, lineThickness, col[0], col[1], col[2]);
-                }
-            }
-        } else {
-            // CLUSTER（类发光矿簇描边）：只画矿簇外部边缘，剔除被 4 格同矿包围的内部边
-            for (Map.Entry<OreKind, List<ChunkOreData.OrePos>> e : data.byKind.entrySet()) {
-                OreKind kind = e.getKey();
-                java.util.HashSet<Long> local = new java.util.HashSet<>();
-                for (ChunkOreData.OrePos p : e.getValue()) local.add(posKey(p.x, p.y, p.z));
-                float[] col = unpack(kind.rgb);
-                for (ChunkOreData.OrePos ore : e.getValue()) {
-                    drawClusterEdges(lineBb, ore.x, ore.y, ore.z, lineThickness, col[0], col[1], col[2],
-                            kind, local, lookup);
-                }
-            }
-        }
         BufferBuilder.BuiltBuffer lineBuilt = lineBb.endNullable();
         if (lineBuilt != null) {
             if (!lineBuilt.isEmpty()) {
@@ -150,21 +171,36 @@ public final class OreRenderPipeline {
         };
     }
 
-    /** 写入一个完整的 6 面立方体（每面 4 顶点）。 */
+    private static long posKey(int x, int y, int z) {
+        return (((long) x) & 0x3FFFFFFL) << 38 | (((long) z) & 0x3FFFFFFL) << 12 | ((long) y & 0xFFFL);
+    }
+
+    private static Set<Long> localSet(List<ChunkOreData.OrePos> list) {
+        HashSet<Long> s = new HashSet<>(Math.max(16, list.size() * 2));
+        for (ChunkOreData.OrePos p : list) s.add(posKey(p.x, p.y, p.z));
+        return s;
+    }
+
+    private static boolean sameOre(int x, int y, int z, OreKind kind, Set<Long> local, OreAt lookup) {
+        if (local.contains(posKey(x, y, z))) return true;
+        if (lookup != null) {
+            try {
+                return kind == lookup.get(x, y, z);
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
+    }
+
+    /** 立方体 6 面（25 顶点：0..24）。 */
     private static void cube(BufferBuilder bb, float x0, float y0, float z0,
                              float x1, float y1, float z1, float r, float g, float b, float a) {
-        // -Z 面
-        quad(bb, x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, r, g, b, a);
-        // +Z 面
-        quad(bb, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, r, g, b, a);
-        // -X 面
-        quad(bb, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, r, g, b, a);
-        // +X 面
-        quad(bb, x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, r, g, b, a);
-        // -Y 面
-        quad(bb, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, r, g, b, a);
-        // +Y 面
-        quad(bb, x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, r, g, b, a);
+        quad(bb, x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, r, g, b, a); // -z
+        quad(bb, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, r, g, b, a); // +z
+        quad(bb, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, r, g, b, a); // -x
+        quad(bb, x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, r, g, b, a); // +x
+        quad(bb, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, r, g, b, a); // -y
+        quad(bb, x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, r, g, b, a); // +y
     }
 
     private static void quad(BufferBuilder bb, float x0, float y0, float z0,
@@ -176,127 +212,124 @@ public final class OreRenderPipeline {
         bb.vertex(x3, y3, z3).color(r, g, b, a).next();
     }
 
-    /** 12 条边，每条边用一个细长四棱柱（6 面）绘制，跨平台线宽稳定。 */
-    private static void drawEdges(BufferBuilder bb, float x, float y, float z,
-                                  float t, float r, float g, float b) {
+    /** 外露面（6 面按需绘制，用于 FACE 模式）。 */
+    private static void drawExposedFaces(BufferBuilder bb, int x, int y, int z,
+                                         OreKind kind, Set<Long> local, OreAt lookup,
+                                         float r, float g, float b, float a) {
+        float x0 = x + INNER, x1 = x + 1 - INNER;
+        float y0 = y + INNER, y1 = y + 1 - INNER;
+        float z0 = z + INNER, z1 = z + 1 - INNER;
+        if (!sameOre(x, y, z - 1, kind, local, lookup)) quad(bb, x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, r, g, b, a);
+        if (!sameOre(x, y, z + 1, kind, local, lookup)) quad(bb, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, r, g, b, a);
+        if (!sameOre(x - 1, y, z, kind, local, lookup)) quad(bb, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, r, g, b, a);
+        if (!sameOre(x + 1, y, z, kind, local, lookup)) quad(bb, x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, r, g, b, a);
+        if (!sameOre(x, y - 1, z, kind, local, lookup)) quad(bb, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, r, g, b, a);
+        if (!sameOre(x, y + 1, z, kind, local, lookup)) quad(bb, x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, r, g, b, a);
+    }
+
+    /** 精确逐方块 12 条棱（棱柱严格在 0..1 内不延长，端头不交叉）。 */
+    private static void drawPreciseEdges(BufferBuilder bb, int x, int y, int z,
+                                         float t, float r, float g, float b) {
         float h = t * 0.5f;
-        float x0 = x - h, x1 = x + 1f + h;
-        float y0 = y - h, y1 = y + 1f + h;
-        float z0 = z - h, z1 = z + 1f + h;
-        // 4 条竖边（沿 Y）
         for (int i = 0; i < 4; i++) {
-            float ex = (i & 1) == 0 ? x0 : x1;
-            float ez = (i & 2) == 0 ? z0 : z1;
-            cube(bb, ex - h, y0, ez - h, ex + h, y1, ez + h, r, g, b, 1f);
+            float ey = (i & 1) == 0 ? y : y + 1;
+            float ez = (i & 2) == 0 ? z : z + 1;
+            cube(bb, x - h, ey - h, ez - h, x + 1 + h, ey + h, ez + h, r, g, b, 1f);
         }
-        // 4 条横边（沿 X）
         for (int i = 0; i < 4; i++) {
-            float ey = (i & 1) == 0 ? y0 : y1;
-            float ez = (i & 2) == 0 ? z0 : z1;
-            cube(bb, x0 - h, ey - h, ez - h, x1 + h, ey + h, ez + h, r, g, b, 1f);
+            float ex = (i & 1) == 0 ? x : x + 1;
+            float ez = (i & 2) == 0 ? z : z + 1;
+            cube(bb, ex - h, y - h, ez - h, ex + h, y + 1 + h, ez + h, r, g, b, 1f);
         }
-        // 4 条横边（沿 Z）
         for (int i = 0; i < 4; i++) {
-            float ey = (i & 1) == 0 ? y0 : y1;
-            float ex = (i & 2) == 0 ? x0 : x1;
-            cube(bb, ex - h, ey - h, z0 - h, ex + h, ey + h, z1 + h, r, g, b, 1f);
+            float ex = (i & 1) == 0 ? x : x + 1;
+            float ey = (i & 2) == 0 ? y : y + 1;
+            cube(bb, ex - h, ey - h, z - h, ex + h, ey + h, z + 1 + h, r, g, b, 1f);
         }
     }
 
-    private static long posKey(int x, int y, int z) {
-        return (((long) x) & 0x3FFFFFFL) << 38 | (((long) z) & 0x3FFFFFFL) << 12 | ((long) y & 0xFFFL);
-    }
-
-    private static boolean sameOre(int x, int y, int z, OreKind kind, java.util.Set<Long> local, OreAt lookup) {
-        if (local.contains(posKey(x, y, z))) return true;
-        if (lookup != null) {
-            try {
-                return kind == lookup.get(x, y, z);
-            } catch (Throwable ignored) {
-            }
-        }
-        return false;
-    }
-
-    /** 画矿簇的外露边缘：每条棱对应的 4 个邻接格若全是同种矿，则该棱在矿簇内部，跳过。 */
+    /**
+     * 矿簇贴合描边（P2 效果）：只画每个矿石「外露面」的四周边框，共享棱只画一次。
+     * 严格贴合矿簇阶梯外形，绝不包入周围石头空隙。
+     */
     private static void drawClusterEdges(BufferBuilder bb, int x, int y, int z, float t,
                                          float r, float g, float b, OreKind kind,
-                                         java.util.Set<Long> local, OreAt lookup) {
+                                         Set<Long> local, OreAt lookup) {
         float h = t * 0.5f;
-        float x0 = x - h, x1 = x + 1f + h;
-        float y0 = y - h, y1 = y + 1f + h;
-        float z0 = z - h, z1 = z + 1f + h;
+        if (!sameOre(x, y, z - 1, kind, local, lookup)) drawFaceFrame(bb, x, y, z, 2, h, r, g, b);
+        if (!sameOre(x, y, z + 1, kind, local, lookup)) drawFaceFrame(bb, x, y, z, 3, h, r, g, b);
+        if (!sameOre(x - 1, y, z, kind, local, lookup)) drawFaceFrame(bb, x, y, z, 0, h, r, g, b);
+        if (!sameOre(x + 1, y, z, kind, local, lookup)) drawFaceFrame(bb, x, y, z, 1, h, r, g, b);
+        if (!sameOre(x, y - 1, z, kind, local, lookup)) drawFaceFrame(bb, x, y, z, 4, h, r, g, b);
+        if (!sameOre(x, y + 1, z, kind, local, lookup)) drawFaceFrame(bb, x, y, z, 5, h, r, g, b);
+    }
 
-        // 4 条平行 Y 的棱：位置 (x + sx, z + sz)，sx/sz ∈ {0,1}
-        for (int i = 0; i < 4; i++) {
-            int sx = (i & 1) == 0 ? 0 : 1;
-            int sz = (i & 2) == 0 ? 0 : 1;
-            int X = x + sx, Z = z + sz;
-            boolean interior =
-                    sameOre(X - 1, y, Z - 1, kind, local, lookup) &&
-                    sameOre(X,     y, Z - 1, kind, local, lookup) &&
-                    sameOre(X - 1, y, Z,     kind, local, lookup) &&
-                    sameOre(X,     y, Z,     kind, local, lookup);
-            if (interior) continue;
-            float ex = sx == 0 ? x0 : x1;
-            float ez = sz == 0 ? z0 : z1;
-            cube(bb, ex - h, y0, ez - h, ex + h, y1, ez + h, r, g, b, 1f);
-        }
-        // 4 条平行 X 的棱：位置 (y + sy, z + sz)
-        for (int i = 0; i < 4; i++) {
-            int sy = (i & 1) == 0 ? 0 : 1;
-            int sz = (i & 2) == 0 ? 0 : 1;
-            int Y = y + sy, Z = z + sz;
-            boolean interior =
-                    sameOre(x, Y - 1, Z - 1, kind, local, lookup) &&
-                    sameOre(x, Y,     Z - 1, kind, local, lookup) &&
-                    sameOre(x, Y - 1, Z,     kind, local, lookup) &&
-                    sameOre(x, Y,     Z,     kind, local, lookup);
-            if (interior) continue;
-            float ey = sy == 0 ? y0 : y1;
-            float ez = sz == 0 ? z0 : z1;
-            cube(bb, x0 - h, ey - h, ez - h, x1 + h, ey + h, ez + h, r, g, b, 1f);
-        }
-        // 4 条平行 Z 的棱：位置 (x + sx, y + sy)
-        for (int i = 0; i < 4; i++) {
-            int sx = (i & 1) == 0 ? 0 : 1;
-            int sy = (i & 2) == 0 ? 0 : 1;
-            int X = x + sx, Y = y + sy;
-            boolean interior =
-                    sameOre(X - 1, Y - 1, z, kind, local, lookup) &&
-                    sameOre(X,     Y - 1, z, kind, local, lookup) &&
-                    sameOre(X - 1, Y,     z, kind, local, lookup) &&
-                    sameOre(X,     Y,     z, kind, local, lookup);
-            if (interior) continue;
-            float ex = sx == 0 ? x0 : x1;
-            float ey = sy == 0 ? y0 : y1;
-            cube(bb, ex - h, ey - h, z0 - h, ex + h, ey + h, z1 + h, r, g, b, 1f);
+    private static void drawFaceFrame(BufferBuilder bb, int x, int y, int z, int axis, float h,
+                                      float r, float g, float b) {
+        switch (axis) {
+            case 0 -> {
+                cube(bb, x - h, y, z - h, x + h, y + 1, z + h, r, g, b, 1f);
+                cube(bb, x - h, y, z + 1 - h, x + h, y + 1, z + 1 + h, r, g, b, 1f);
+                cube(bb, x - h, y - h, z, x + h, y + h, z + 1, r, g, b, 1f);
+                cube(bb, x - h, y + 1 - h, z, x + h, y + 1 + h, z + 1, r, g, b, 1f);
+            }
+            case 1 -> {
+                float X = x + 1;
+                cube(bb, X - h, y, z - h, X + h, y + 1, z + h, r, g, b, 1f);
+                cube(bb, X - h, y, z + 1 - h, X + h, y + 1, z + 1 + h, r, g, b, 1f);
+                cube(bb, X - h, y - h, z, X + h, y + h, z + 1, r, g, b, 1f);
+                cube(bb, X - h, y + 1 - h, z, X + h, y + 1 + h, z + 1, r, g, b, 1f);
+            }
+            case 2 -> {
+                cube(bb, x - h, y, z - h, x + h, y + 1, z + h, r, g, b, 1f);
+                cube(bb, x + 1 - h, y, z - h, x + 1 + h, y + 1, z + h, r, g, b, 1f);
+                cube(bb, x, y - h, z - h, x + 1, y + h, z + h, r, g, b, 1f);
+                cube(bb, x, y + 1 - h, z - h, x + 1, y + 1 + h, z + h, r, g, b, 1f);
+            }
+            case 3 -> {
+                float Z = z + 1;
+                cube(bb, x - h, y, Z - h, x + h, y + 1, Z + h, r, g, b, 1f);
+                cube(bb, x + 1 - h, y, Z - h, x + 1 + h, y + 1, Z + h, r, g, b, 1f);
+                cube(bb, x, y - h, Z - h, x + 1, y + h, Z + h, r, g, b, 1f);
+                cube(bb, x, y + 1 - h, Z - h, x + 1, y + 1 + h, Z + h, r, g, b, 1f);
+            }
+            case 4 -> {
+                cube(bb, x, y - h, z - h, x + 1, y + h, z + h, r, g, b, 1f);
+                cube(bb, x, y - h, z + 1 - h, x + 1, y + h, z + 1 + h, r, g, b, 1f);
+                cube(bb, x - h, y - h, z, x + h, y + h, z + 1, r, g, b, 1f);
+                cube(bb, x + 1 - h, y - h, z, x + 1 + h, y + h, z + 1, r, g, b, 1f);
+            }
+            default -> {
+                float Y = y + 1;
+                cube(bb, x, Y - h, z - h, x + 1, Y + h, z + h, r, g, b, 1f);
+                cube(bb, x, Y - h, z + 1 - h, x + 1, Y + h, z + 1 + h, r, g, b, 1f);
+                cube(bb, x - h, Y - h, z, x + h, Y + h, z + 1, r, g, b, 1f);
+                cube(bb, x + 1 - h, Y - h, z, x + 1 + h, Y + h, z + 1, r, g, b, 1f);
+            }
         }
     }
 
-    /** 矿簇外接框：连通块（26 邻域）各画一个大外接长方体框。 */
+    /** 矿簇外接框：每个连通块画一个整体外接长方体框。 */
     private static void drawVeinBoxes(BufferBuilder bb, List<ChunkOreData.OrePos> list, float t,
                                       float r, float g, float b) {
         if (list == null || list.isEmpty()) return;
         int n = list.size();
-        boolean[] visited = new boolean[n];
-        // 建局部索引加速
-        java.util.HashMap<Long, Integer> index = new java.util.HashMap<>(n * 2);
+        boolean[] vis = new boolean[n];
+        HashMap<Long, Integer> idx = new HashMap<>(n * 2);
         for (int i = 0; i < n; i++) {
             ChunkOreData.OrePos p = list.get(i);
-            index.put(posKey(p.x, p.y, p.z), i);
+            idx.put(posKey(p.x, p.y, p.z), i);
         }
         int[] queue = new int[n];
         for (int i = 0; i < n; i++) {
-            if (visited[i]) continue;
-            visited[i] = true;
+            if (vis[i]) continue;
+            vis[i] = true;
             int head = 0, tail = 0;
             queue[tail++] = i;
             int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
             int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
             while (head < tail) {
-                int cur = queue[head++];
-                ChunkOreData.OrePos p = list.get(cur);
+                ChunkOreData.OrePos p = list.get(queue[head++]);
                 minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
                 minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
                 minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
@@ -304,9 +337,9 @@ public final class OreRenderPipeline {
                     for (int dy = -1; dy <= 1; dy++) {
                         for (int dz = -1; dz <= 1; dz++) {
                             if (dx == 0 && dy == 0 && dz == 0) continue;
-                            Integer ni = index.get(posKey(p.x + dx, p.y + dy, p.z + dz));
-                            if (ni != null && !visited[ni]) {
-                                visited[ni] = true;
+                            Integer ni = idx.get(posKey(p.x + dx, p.y + dy, p.z + dz));
+                            if (ni != null && !vis[ni]) {
+                                vis[ni] = true;
                                 queue[tail++] = ni;
                             }
                         }
@@ -321,57 +354,85 @@ public final class OreRenderPipeline {
                                      float bx1, float by1, float bz1, float t,
                                      float r, float g, float b) {
         float h = t * 0.5f;
-        // 4 竖棱
         cube(bb, bx0 - h, by0, bz0 - h, bx0 + h, by1, bz0 + h, r, g, b, 1f);
         cube(bb, bx1 - h, by0, bz0 - h, bx1 + h, by1, bz0 + h, r, g, b, 1f);
         cube(bb, bx0 - h, by0, bz1 - h, bx0 + h, by1, bz1 + h, r, g, b, 1f);
         cube(bb, bx1 - h, by0, bz1 - h, bx1 + h, by1, bz1 + h, r, g, b, 1f);
-        // 顶面 4 棱
         cube(bb, bx0 - h, by1 - h, bz0 - h, bx1 + h, by1 + h, bz0 + h, r, g, b, 1f);
         cube(bb, bx0 - h, by1 - h, bz1 - h, bx1 + h, by1 + h, bz1 + h, r, g, b, 1f);
         cube(bb, bx0 - h, by1 - h, bz0 - h, bx0 + h, by1 + h, bz1 + h, r, g, b, 1f);
         cube(bb, bx1 - h, by1 - h, bz0 - h, bx1 + h, by1 + h, bz1 + h, r, g, b, 1f);
-        // 底面 4 棱
         cube(bb, bx0 - h, by0 - h, bz0 - h, bx1 + h, by0 + h, bz0 + h, r, g, b, 1f);
         cube(bb, bx0 - h, by0 - h, bz1 - h, bx1 + h, by0 + h, bz1 + h, r, g, b, 1f);
         cube(bb, bx0 - h, by0 - h, bz0 - h, bx0 + h, by0 + h, bz1 + h, r, g, b, 1f);
         cube(bb, bx1 - h, by0 - h, bz0 - h, bx1 + h, by0 + h, bz1 + h, r, g, b, 1f);
     }
 
+    /** 点模式：连通矿簇几何中心取所在方块，在方块中心画小立方体，同时记录标签。 */
+    private static void buildClusterPoints(BufferBuilder fillBb, BufferBuilder lineBb,
+                                           List<ChunkOreData.OrePos> list, OreKind kind,
+                                           float fillAlpha, List<ClusterMark> marksOut) {
+        int n = list.size();
+        if (n == 0) return;
+        boolean[] vis = new boolean[n];
+        HashMap<Long, Integer> idx = new HashMap<>(n * 2);
+        for (int i = 0; i < n; i++) {
+            ChunkOreData.OrePos p = list.get(i);
+            idx.put(posKey(p.x, p.y, p.z), i);
+        }
+        int[] queue = new int[n];
+        float[] col = unpack(kind.rgb);
+        float pr = col[0] * 0.7f + 0.3f, pg = col[1] * 0.7f + 0.3f, pb = col[2] * 0.7f + 0.3f;
+        for (int i = 0; i < n; i++) {
+            if (vis[i]) continue;
+            vis[i] = true;
+            int head = 0, tail = 0;
+            queue[tail++] = i;
+            long sx = 0, sy = 0, sz = 0;
+            while (head < tail) {
+                ChunkOreData.OrePos p = list.get(queue[head++]);
+                sx += p.x; sy += p.y; sz += p.z;
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dy = -1; dy <= 1; dy++) {
+                        for (int dz = -1; dz <= 1; dz++) {
+                            if (dx == 0 && dy == 0 && dz == 0) continue;
+                            Integer ni = idx.get(posKey(p.x + dx, p.y + dy, p.z + dz));
+                            if (ni != null && !vis[ni]) {
+                                vis[ni] = true;
+                                queue[tail++] = ni;
+                            }
+                        }
+                    }
+                }
+            }
+            int cx = (int) Math.round((double) sx / tail);
+            int cy = (int) Math.round((double) sy / tail);
+            int cz = (int) Math.round((double) sz / tail);
+            if (marksOut != null) marksOut.add(new ClusterMark(cx, cy, cz, tail, kind));
+            float ccx = cx + 0.5f, ccy = cy + 0.5f, ccz = cz + 0.5f;
+            float half = 0.36f;
+            cube(fillBb, ccx - half, ccy - half, ccz - half, ccx + half, ccy + half, ccz + half,
+                    pr, pg, pb, Math.max(fillAlpha, 0.85f));
+            drawBoxEdges(lineBb, ccx - half, ccy - half, ccz - half,
+                    ccx + half, ccy + half, ccz + half, 0.06f, 1f, 1f, 1f);
+        }
+    }
+
     /**
-     * 渲染线程绘制：先画填充（无深度写），再画描边（不透明，关深度测试）。
-     * viewMatrix 必须已经包含相机平移（即 world -> camera 空间变换）。
+     * 绘制 VBO（view 已含相机旋转 + 平移）。
      */
-    public static void draw(ChunkBuffers buf, Matrix4f viewMatrix, Matrix4f projectionMatrix,
+    public static void draw(ChunkBuffers buf, org.joml.Matrix4f viewMatrix, org.joml.Matrix4f projectionMatrix,
                             boolean drawFill, boolean drawLines) {
-        if (buf == null) return;
-        if (!drawFill && !drawLines) return;
-
-        ShaderProgram program = net.minecraft.client.render.GameRenderer.getPositionColorProgram();
-
-        RenderSystem.disableDepthTest();
-        RenderSystem.disableCull();
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.depthMask(false);
-        RenderSystem.setShader(net.minecraft.client.render.GameRenderer::getPositionColorProgram);
-
+        if (buf == null || (!drawFill && !drawLines)) return;
+        var program = net.minecraft.client.render.GameRenderer.getPositionColorProgram();
         if (drawFill && buf.fill != null) {
             buf.fill.bind();
             buf.fill.draw(viewMatrix, projectionMatrix, program);
         }
-        RenderSystem.depthMask(true);
         if (drawLines && buf.lines != null) {
-            RenderSystem.disableBlend();
             buf.lines.bind();
             buf.lines.draw(viewMatrix, projectionMatrix, program);
-            RenderSystem.enableBlend();
         }
         VertexBuffer.unbind();
-
-        RenderSystem.depthMask(true);
-        RenderSystem.enableDepthTest();
-        RenderSystem.enableCull();
-        RenderSystem.disableBlend();
     }
 }
