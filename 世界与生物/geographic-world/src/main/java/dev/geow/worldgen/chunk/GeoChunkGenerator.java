@@ -317,7 +317,7 @@ public class GeoChunkGenerator extends ChunkGenerator {
 
     @Override
     public void generateFeatures(net.minecraft.world.StructureWorldAccess world, Chunk chunk, StructureAccessor structureAccessor) {
-        super.generateFeatures(world, chunk, structureAccessor);", chunk.getPos()); }
+        super.generateFeatures(world, chunk, structureAccessor);
         // 1) 结构地基加固与地形平整（消除悬空房子、坡地半埋房屋）
         StructureFoundationFixer.stabilizeStructures(world, chunk, structureAccessor, getSeaLevel());
         // 2) 非自然深坑/涌泉封口
