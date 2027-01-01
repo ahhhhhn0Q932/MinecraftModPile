@@ -20,12 +20,18 @@ public final class OoxClothScreen {
 
     public static Screen build(Screen parent) {
         OoxConfig c = OreOutlineXray.config();
+        final boolean[] openHudMove = {false};
         ConfigBuilder builder = ConfigBuilder.create()
                 .setParentScreen(parent)
                 .setTitle(Text.literal("矿石透视设置"))
                 .setSavingRunnable(() -> {
                     c.save();
                     OreOutlineXray.onConfigChanged();
+                    if (openHudMove[0]) {
+                        openHudMove[0] = false;
+                        net.minecraft.client.MinecraftClient.getInstance()
+                                .setScreen(new OoxHudMoveScreen(parent));
+                    }
                 });
 
         ConfigEntryBuilder eb = builder.entryBuilder();
@@ -52,6 +58,15 @@ public final class OoxClothScreen {
                 .setTooltip(Text.literal("关闭后左上角只显示文字，不画黑底"))
                 .setSaveConsumer(v -> c.hudBackground = v)
                 .build());
+        general.addEntry(eb.startEnumSelector(Text.literal("HUD 预设位置"), HudPos.class, HudPos.of(c.hudPos))
+                .setDefaultValue(HudPos.TOP_LEFT)
+                .setTooltip(Text.literal("也可选「自由拖动」后在弹出的界面里拖到任意位置并自动吸附"))
+                .setSaveConsumer(v -> c.hudPos = v.name())
+                .build());
+        general.addEntry(eb.startBooleanToggle(Text.literal("打开 HUD 自由拖动界面（保存时进入）"), false)
+                .setTooltip(Text.literal("打开此开关并点击「保存」，会进入拖动界面：按住黑框拖到任意位置，靠近边缘或中线自动吸附"))
+                .setSaveConsumer(v -> { if (v) openHudMove[0] = true; })
+                .build());
 
         // ---- 范围 ----
         ConfigCategory ranges = builder.getOrCreateCategory(Text.literal("范围"));
@@ -69,6 +84,16 @@ public final class OoxClothScreen {
                 .setDefaultValue(8)
                 .setTooltip(Text.literal("画面上渲染矿框的范围"))
                 .setSaveConsumer(v -> c.showRadiusChunks = v)
+                .build());
+        ranges.addEntry(eb.startEnumSelector(Text.literal("距离过滤范围形状"), RangeShape.class, RangeShape.of(c.rangeShape))
+                .setDefaultValue(RangeShape.OFF)
+                .setTooltip(Text.literal("OFF=按区块范围显示  SPHERE=以玩家为球心球形  CYLINDER=以玩家为轴心水平圆柱（竖井推荐）"))
+                .setSaveConsumer(v -> c.rangeShape = v.name())
+                .build());
+        ranges.addEntry(eb.startIntSlider(Text.literal("球形/柱形半径（格）"), c.rangeRadiusBlocks, 4, 128)
+                .setDefaultValue(32)
+                .setTooltip(Text.literal("距离玩家的格数上限（上面选了球形或柱形时生效）"))
+                .setSaveConsumer(v -> c.rangeRadiusBlocks = v)
                 .build());
         ranges.addEntry(eb.startBooleanToggle(Text.literal("启用垂直范围限制"), c.verticalRangeEnabled)
                 .setDefaultValue(false)
@@ -129,8 +154,11 @@ public final class OoxClothScreen {
         // ---- 矿种 ----
         ConfigCategory ores = builder.getOrCreateCategory(Text.literal("矿种"));
         for (OreKind kind : OreKind.values()) {
+            net.minecraft.text.MutableText label = Text.literal(kind.zhName)
+                    .append(Text.literal("  ■").styled(st -> st.withColor(net.minecraft.text.TextColor.fromRgb(kind.rgb))))
+                    .append(Text.literal("  " + kind.id).styled(st -> st.withColor(net.minecraft.text.TextColor.fromRgb(0x999999))));
             ores.addEntry(eb.startBooleanToggle(
-                            Text.literal(kind.zhName + " (" + kind.id + ")"),
+                            label,
                             c.isOreEnabled(kind.id))
                     .setDefaultValue(kind.defaultEnabled)
                     .setSaveConsumer(v -> c.setOreEnabled(kind.id, v))
@@ -158,6 +186,45 @@ public final class OoxClothScreen {
                 case SCAN -> "扫描（SCAN）";
                 case SEED -> "种子预测（SEED）";
                 case HYBRID -> "混合（HYBRID）";
+            };
+        }
+    }
+
+    public enum HudPos {
+        TOP_LEFT, BOTTOM_LEFT, TOP_RIGHT, BOTTOM_RIGHT, CENTER, CUSTOM;
+
+        static HudPos of(String s) {
+            if (s == null) return TOP_LEFT;
+            try { return HudPos.valueOf(s); } catch (Exception e) { return TOP_LEFT; }
+        }
+
+        @Override
+        public String toString() {
+            return switch (this) {
+                case TOP_LEFT -> "左上角";
+                case BOTTOM_LEFT -> "左下角";
+                case TOP_RIGHT -> "右上角";
+                case BOTTOM_RIGHT -> "右下角";
+                case CENTER -> "屏幕居中";
+                case CUSTOM -> "自由位置（自定义坐标）";
+            };
+        }
+    }
+
+    public enum RangeShape {
+        OFF, SPHERE, CYLINDER;
+
+        static RangeShape of(String s) {
+            if (s == null) return OFF;
+            try { return RangeShape.valueOf(s); } catch (Exception e) { return OFF; }
+        }
+
+        @Override
+        public String toString() {
+            return switch (this) {
+                case OFF -> "关闭（按区块范围）";
+                case SPHERE -> "球形（按到玩家直线距离）";
+                case CYLINDER -> "柱形（水平半径，忽略高度差）";
             };
         }
     }

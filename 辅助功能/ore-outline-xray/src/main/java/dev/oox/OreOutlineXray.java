@@ -93,7 +93,7 @@ public class OreOutlineXray implements ClientModInitializer {
             int vmax = config.verticalRangeEnabled ? config.maxY : 319;
             overlay.render(ctx,
                     (chunkPos, cx, cz) -> resolveChunk(chunkPos, cx, cz),
-                    overlayVersion,
+                    overlayVersion ^ (config.rangeShape.hashCode() * 131) ^ (config.rangeRadiusBlocks * 7) ^ (clientPlayerBlockTickHash()),
                     config.showRadiusChunks,
                     config.fillOpacity,
                     config.lineThickness,
@@ -111,15 +111,44 @@ public class OreOutlineXray implements ClientModInitializer {
             String line2 = config.enabled ? ("种子: " + (config.manualSeed.isEmpty()
                     ? (sessionDirty ? "解析中…" : (predictor.session() != null ? "自动" : "不可用"))
                     : config.manualSeed)) : "按 V 或 /oox on 开启";
-            int x = 6;
-            int y = 46;
+            int w = Math.min(240, Math.max(client.textRenderer.getWidth(line1), client.textRenderer.getWidth(line2)) + 10);
+            int[] xy = computeHudXY(client, w);
+            int x = xy[0], y = xy[1];
             if (config.hudBackground) {
-                drawContext.fill(x - 2, y - 2, x + 230, y + 26, 0x80000000);
+                drawContext.fill(x - 2, y - 2, x + w, y + 26, 0x80000000);
             }
             drawContext.drawTextWithShadow(client.textRenderer, Text.literal(line1), x, y,
                     config.enabled ? 0x55FF55 : 0xAAAAAA);
             drawContext.drawTextWithShadow(client.textRenderer, Text.literal(line2), x, y + 12, 0xB0FFB0);
         });
+    }
+
+    private static int clientPlayerBlockTickHash() {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (mc.player == null) return 0;
+        // 玩家每移动 4 格变化一次哈希，触发范围过滤后的缓存重建
+        return (mc.player.getBlockX() >> 2) * 73856093 ^ (mc.player.getBlockY() >> 2) * 19349663 ^ (mc.player.getBlockZ() >> 2) * 83492791;
+    }
+
+    private static int[] computeHudXY(MinecraftClient client, int w) {
+        int sw = client.getWindow().getScaledWidth();
+        int sh = client.getWindow().getScaledHeight();
+        int h = 26;
+        int x, y;
+        switch (config.hudPos == null ? "TOP_LEFT" : config.hudPos) {
+            case "BOTTOM_LEFT" -> { x = 6; y = sh - h - 32; }
+            case "TOP_RIGHT" -> { x = sw - w - 6; y = 6; }
+            case "BOTTOM_RIGHT" -> { x = sw - w - 6; y = sh - h - 32; }
+            case "CENTER" -> { x = (sw - w) / 2; y = (sh - h) / 2; }
+            case "CUSTOM" -> {
+                x = Math.round(config.hudX * sw);
+                y = Math.round(config.hudY * sh);
+            }
+            default -> { x = 6; y = 46; }
+        }
+        x = Math.max(0, Math.min(sw - w, x));
+        y = Math.max(0, Math.min(sh - h, y));
+        return new int[]{x, y};
     }
 
     // ---- 配置与开关 ----
@@ -288,11 +317,50 @@ public class OreOutlineXray implements ClientModInitializer {
     private static ChunkOreData resolveChunk(long chunkPos, int cx, int cz) {
         ChunkOreData scanned = scanner.store().get(chunkPos);
         ChunkOreData predicted = predictor.store().get(chunkPos);
+        ChunkOreData result;
         if (scanned != null) {
-            if (predicted == null) return filterTombstones(scanned);
-            return merge(scanned, predicted);
+            result = (predicted == null) ? filterTombstones(scanned) : merge(scanned, predicted);
+        } else {
+            result = predicted == null ? null : filterTombstones(predicted);
         }
-        return predicted == null ? null : filterTombstones(predicted);
+        if (result == null) return null;
+        return applyRangeShape(result);
+    }
+
+    /** 按玩家半径的球形/柱形范围过滤矿点（渲染时过滤，数据层保留完整扫描结果）。 */
+    private static ChunkOreData applyRangeShape(ChunkOreData data) {
+        String shape = config.rangeShape;
+        if (shape == null || "OFF".equals(shape)) return data;
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client.player == null) return data;
+        double px = client.player.getX(), py = client.player.getEyeY(), pz = client.player.getZ();
+        double r = config.rangeRadiusBlocks;
+        double r2 = r * r;
+
+        // 快速跳过整区块完全在球外的（圆柱按水平距离）
+        boolean isSphere = "SPHERE".equals(shape);
+        double minCx = (data.chunkPos == 0 ? 0 : 0); // chunkPos 拆坐标交给外部循环保证，这里直接逐矿点判断即可
+        EnumMap<OreKind, List<ChunkOreData.OrePos>> out = new EnumMap<>(OreKind.class);
+        boolean changed = false;
+        for (var e : data.byKind.entrySet()) {
+            java.util.ArrayList<ChunkOreData.OrePos> list = new java.util.ArrayList<>(e.getValue().size());
+            for (ChunkOreData.OrePos p : e.getValue()) {
+                double dx = (p.x + 0.5) - px;
+                double dz = (p.z + 0.5) - pz;
+                double d2 = dx * dx + dz * dz;
+                if (isSphere) {
+                    double dy = (p.y + 0.5) - py;
+                    d2 += dy * dy;
+                }
+                if (d2 <= r2) {
+                    list.add(p);
+                } else {
+                    changed = true;
+                }
+            }
+            if (!list.isEmpty()) out.put(e.getKey(), list);
+        }
+        return changed ? new ChunkOreData(data.chunkPos, out) : data;
     }
 
     private static ChunkOreData merge(ChunkOreData scanned, ChunkOreData predicted) {

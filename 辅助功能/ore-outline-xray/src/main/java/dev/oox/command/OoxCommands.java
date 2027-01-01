@@ -121,6 +121,18 @@ public final class OoxCommands {
                         }
                         return 1;
                     }))
+                    .then(ClientCommandManager.literal("hudmove").executes(ctx -> {
+                        net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
+                        mc.setScreen(new dev.oox.compat.OoxHudMoveScreen(mc.currentScreen));
+                        return 1;
+                    }))
+                    .then(ClientCommandManager.literal("hudbg").executes(ctx -> {
+                        OoxConfig c = OreOutlineXray.config();
+                        c.hudBackground = !c.hudBackground;
+                        c.save();
+                        ctx.getSource().sendFeedback(Text.literal("[OOX] HUD 背景 " + (c.hudBackground ? "开" : "关")));
+                        return 1;
+                    }))
                     .then(ClientCommandManager.literal("hud").executes(ctx -> {
                         OoxConfig c = OreOutlineXray.config();
                         c.showHud = !c.showHud;

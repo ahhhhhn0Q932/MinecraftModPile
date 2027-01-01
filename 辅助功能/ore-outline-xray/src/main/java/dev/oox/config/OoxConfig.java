@@ -31,6 +31,14 @@ public final class OoxConfig {
     public boolean autoSeedSelfCheck = true;
     public boolean showHud = true;
     public boolean hudBackground = true;
+    /** HUD 预设位置：TOP_LEFT / BOTTOM_LEFT / TOP_RIGHT / BOTTOM_RIGHT / CENTER / CUSTOM */
+    public String hudPos = "TOP_LEFT";
+    /** 自定义坐标（0-1 比例，相对屏幕左上），hudPos=CUSTOM 时生效 */
+    public float hudX = 0.01f;
+    public float hudY = 0.05f;
+    /** 距离过滤：OFF / SPHERE（球形半径） / CYLINDER（水平圆柱，忽略上下距离） */
+    public String rangeShape = "OFF";
+    public int rangeRadiusBlocks = 32;
     public Map<String, Boolean> enabledOres = new LinkedHashMap<>();
 
     private transient Path file;
