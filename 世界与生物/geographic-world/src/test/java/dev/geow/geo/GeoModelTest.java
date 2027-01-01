@@ -248,4 +248,28 @@ public class GeoModelTest {
         assertNull(LocateBudget.locateWithBudget(0, 0, 1_000_000, 10, 2000, 200, (x, z) -> false));
         assertTrue(System.currentTimeMillis() - t1 < 1500);
     }
+
+    @Test
+    void previewMapIsNorthUpAndHasExpectedBands() {
+        // 上北下南：第 0 行纬度最高（+85°N 冰原），最后一行纬度最低（-60°S），赤道在中间偏下
+        assertTrue(PreviewClimateMap.rowLatitude(0) > 80.0, "top row lat=" + PreviewClimateMap.rowLatitude(0));
+        assertTrue(PreviewClimateMap.rowLatitude(PreviewClimateMap.H - 1) < -55.0);
+        assertEquals(0.0, PreviewClimateMap.rowLatitude((int) PreviewClimateMap.latitudeToRow(0.0)), 1.2);
+        // 40°N 位于赤道以北，在图像中应在赤道上方（row 更小）
+        assertTrue(PreviewClimateMap.latitudeToRow(40.0) < PreviewClimateMap.latitudeToRow(0.0));
+
+        int[] colors = PreviewClimateMap.render(null, 180000, 12345L, 0.45);
+        assertEquals(PreviewClimateMap.W * PreviewClimateMap.H, colors.length);
+        // 顶部第一行（+85°N）陆地上应以冰原色 C_ICE 为主（非 C_JUNGLE 雨林）
+        int topJungle = 0, topIce = 0, eqJungle = 0;
+        int eqRow = (int) PreviewClimateMap.latitudeToRow(0.0);
+        for (int c = 0; c < PreviewClimateMap.W; c++) {
+            int c0 = colors[c];
+            if (c0 == PreviewClimateMap.C_ICE) topIce++;
+            if (c0 == PreviewClimateMap.C_JUNGLE) topJungle++;
+            if (colors[eqRow * PreviewClimateMap.W + c] == PreviewClimateMap.C_JUNGLE) eqJungle++;
+        }
+        assertTrue(topIce > topJungle, "polar row must be ice-dominated: ice=" + topIce + " jungle=" + topJungle);
+        assertTrue(eqJungle > 0, "equator must contain jungle");
+    }
 }
