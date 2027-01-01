@@ -1,0 +1,41 @@
+{
+  "dimensions": {
+    "minecraft:overworld": {
+      "generator": {
+        "type": "geographic_world:geographic",
+        "biome_source": {
+          "type": "geographic_world:geographic",
+          "delegate": {
+            "type": "minecraft:multi_noise",
+            "preset": "minecraft:overworld"
+          },
+          "cycle_l": 180000.0,
+          "spawn_lat": 40.0
+        },
+        "settings": "minecraft:overworld"
+      },
+      "type": "minecraft:overworld"
+    },
+    "minecraft:the_nether": {
+      "generator": {
+        "type": "minecraft:noise",
+        "biome_source": {
+          "type": "minecraft:multi_noise",
+          "preset": "minecraft:nether"
+        },
+        "settings": "minecraft:nether"
+      },
+      "type": "minecraft:the_nether"
+    },
+    "minecraft:the_end": {
+      "generator": {
+        "type": "minecraft:noise",
+        "biome_source": {
+          "type": "minecraft:the_end"
+        },
+        "settings": "minecraft:end"
+      },
+      "type": "minecraft:the_end"
+    }
+  }
+}

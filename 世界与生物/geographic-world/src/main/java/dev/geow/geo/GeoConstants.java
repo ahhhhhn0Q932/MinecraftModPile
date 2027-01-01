@@ -3,7 +3,7 @@ package dev.geow.geo;
 public final class GeoConstants {
     private GeoConstants() {}
     public static final double DEFAULT_CYCLE_L = 180000.0;
-    public static final double SPAWN_LAT_DEG = 23.5;
+    public static final double SPAWN_LAT_DEG = 40.0;
     public static final double DEFAULT_Z_OFFSET = (DEFAULT_CYCLE_L / (2.0 * Math.PI)) * Math.asin(SPAWN_LAT_DEG / 90.0);
     public static final double YEAR_DAYS = 96.0;
     public static final double OBLIQUITY_DEG = 23.44;

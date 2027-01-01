@@ -39,6 +39,7 @@ public final class GeoConfig {
             if (Files.exists(FILE)) {
                 INSTANCE = GSON.fromJson(Files.readString(FILE, StandardCharsets.UTF_8), GeoConfig.class);
                 if (INSTANCE == null) INSTANCE = new GeoConfig();
+                if (INSTANCE.spawnLatDeg == 23.5) INSTANCE.spawnLatDeg = GeoConstants.SPAWN_LAT_DEG;
             } else {
                 INSTANCE = new GeoConfig();
                 INSTANCE.save();

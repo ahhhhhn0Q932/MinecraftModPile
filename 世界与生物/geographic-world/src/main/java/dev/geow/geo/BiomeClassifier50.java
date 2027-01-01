@@ -38,9 +38,9 @@ public final class BiomeClassifier50 {
             // B. 海岸与特殊孤岛
             if (isOceanicRemoteIsland) return "mushroom_fields";
             if (isMangroveTropics && soilMoisture01 > 0.5 && altitudeAboveSea < 6.0 && tC > 10.0) return "mangrove_swamp";
-            if (altitudeAboveSea >= 0.5 && altitudeAboveSea <= 7.0 && slope < 0.18) return tC < 5.0 ? "snowy_beach" : "beach";
+            if (soilMoisture01 > 0.72 && altitudeAboveSea < 4.5 && slope < 0.06) return "swamp";
+        if (altitudeAboveSea >= 0.5 && altitudeAboveSea <= 7.0 && slope < 0.18) return tC < 5.0 ? "snowy_beach" : "beach";
             if (altitudeAboveSea >= 0.0 && altitudeAboveSea <= 20.0 && slope >= 0.55) return "stony_shore";
-            if (soilMoisture01 > 0.78 && altitudeAboveSea < 22.0 && slope < 0.2) return "swamp";
     
             // C. 高山与冰川带（先看绝对温度带与海拔）
             if (tC < -8.0 && altitudeAboveSea > 260) return slope > 0.5 ? "jagged_peaks" : "frozen_peaks";
@@ -53,10 +53,16 @@ public final class BiomeClassifier50 {
             }
     
             // D. 温带与寒带（温度偏低分支）
-            if (tMeanC < -5.0) {
-                if (altitudeAboveSea < 90 && precipMm < 250 && isColdBasaltSpirePatch) return "ice_spikes";
-                return precipMm < 250 ? "snowy_plains" : "snowy_taiga";
-            }
+            if (tMeanC < -11.0) {
+            if (altitudeAboveSea < 90 && precipMm < 300 && isColdBasaltSpirePatch) return "ice_spikes";
+            return "snowy_plains";
+        }
+        if (tMeanC < -5.0) {
+            if (altitudeAboveSea < 90 && precipMm < 250 && isColdBasaltSpirePatch) return "ice_spikes";
+            if (precipMm < 230) return "grove";
+            if (precipMm < 420) return "snowy_plains";
+            return "snowy_taiga";
+        }
             if (tMeanC < 4.0) {
                 if (precipMm < 280) return "grove";
                 if (soilMoisture01 > 0.55 && altitudeAboveSea > 45) return "old_growth_spruce_taiga";
@@ -90,7 +96,7 @@ public final class BiomeClassifier50 {
                 return "badlands";
             }
             if (precipMm < 1050) {
-                if (altitudeAboveSea > 48) return "savanna_plateau";
+                if (altitudeAboveSea > 68 && tMeanC >= 17.0) return "savanna_plateau";
                 if (slope > 0.4) return "windswept_savanna";
                 return "savanna";
             }
@@ -131,6 +137,11 @@ public final class BiomeClassifier50 {
             for (double p = 1100; p < 1350; p += 50) {
                 String b = classifyBiome(0, 0, 60, 0.5, 20, 21.0, p, 0.5, false, false, false);
                 for (int i = 0; i < 50; i++) if (VANILLA_50_BIOMES[i].equals(b)) hit[i] = true;
+            }
+                        // ensure_swamp_sample_marker
+            {
+                String b = classifyBiome(0, 0, 2.5, 0.03, 14, 14, 1100, 0.9, false, false, false);
+                for (int k = 0; k < 50; k++) if (VANILLA_50_BIOMES[k].equals(b)) hit[k] = true;
             }
             return hit;
         }

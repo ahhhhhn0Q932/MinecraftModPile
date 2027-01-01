@@ -13,7 +13,7 @@ import org.slf4j.LoggerFactory;
 /** 主入口：参数 NBT 持久化锁定、网络同步与地理命令。 */
 public class GeographicWorld implements ModInitializer {
     public static final String MOD_ID = "geographic_world";
-    public static final String VERSION = "0.1.0";
+    public static final String VERSION = "0.3.0";
     public static final Logger LOGGER = LoggerFactory.getLogger("GeographicWorld");
 
     @Override
@@ -23,6 +23,17 @@ public class GeographicWorld implements ModInitializer {
         LOGGER.info("[GeographicWorld] v{} 已加载 | 默认 L={} 一年={}天 Y顶={}", VERSION, c.cycleL, c.yearDays, c.worldHeightTop);
 
         GeoWorldState.registerNetworking();
+
+        // 注册地理群系源与区块生成器 Codec（走数据包/世界预设启用，原版预设完全不受影响）
+        net.minecraft.registry.Registry.register(
+                net.minecraft.registry.Registries.BIOME_SOURCE,
+                new net.minecraft.util.Identifier(MOD_ID, "geographic"),
+                dev.geow.worldgen.biome.GeoBiomeSource.CODEC);
+        net.minecraft.registry.Registry.register(
+                net.minecraft.registry.Registries.CHUNK_GENERATOR,
+                new net.minecraft.util.Identifier(MOD_ID, "geographic"),
+                dev.geow.worldgen.chunk.GeoChunkGenerator.CODEC);
+        dev.geow.worldgen.GeoWorldGenHooks.register();
         GeowServerCommands.register();
 
         // 服务端完成所有世界加载后：若有新档待锁定参数则写入存档，并确保参数落盘持久化

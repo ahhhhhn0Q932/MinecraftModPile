@@ -70,7 +70,7 @@ public class GeoWorldSettingsScreen extends Screen {
         }));
 
         addDrawableChild(AnimButton.of(rx, y + 96, 180, 22, Text.literal("套用性能推荐预设"), b -> {
-            p.cycleL = 180000; p.spawnLatDeg = 23.5; p.yearDays = 96; p.obliquityDeg = 23.44;
+            p.cycleL = 180000; p.spawnLatDeg = 40.0; p.yearDays = 96; p.obliquityDeg = 23.44;
             p.plateStrength = 1.0; p.worldHeightTop = 576; p.physicalWindEnabled = true;
             MinecraftClientHolder.reinit(this);
         }));

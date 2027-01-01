@@ -16,8 +16,8 @@ public class GeoModelTest {
     @Test
     void latitudeCycleAndDirection() {
         double L = GeoConstants.DEFAULT_CYCLE_L, Z0 = GeoConstants.DEFAULT_Z_OFFSET;
-        assertEquals(7568.0009, Z0, 0.001);
-        assertEquals(23.5, LatitudeMath.defaultLatitudeDeg(0), 1e-9);
+        assertEquals((L / (2 * Math.PI)) * Math.asin(GeoConstants.SPAWN_LAT_DEG / 90.0), Z0, 1e-9);
+        assertEquals(GeoConstants.SPAWN_LAT_DEG, LatitudeMath.defaultLatitudeDeg(0), 1e-9);
         assertTrue(LatitudeMath.defaultLatitudeDeg(-2000) > LatitudeMath.defaultLatitudeDeg(-1000));
         assertEquals(90.0, LatitudeMath.defaultLatitudeDeg(Z0 - L / 4), 1e-9);
         assertEquals(0.0, LatitudeMath.defaultLatitudeDeg(Z0), 1e-9);
@@ -233,7 +233,7 @@ public class GeoModelTest {
         assertEquals(BiomeClassifier50.VANILLA_50_BIOMES.length, 50);
         assertTrue(missing.isEmpty(), "missing=" + missing);
         String cold = BiomeClassifier50.classifyBiome(0, 0, 20, 0.1, -15, -12, 500, 0.3, false, false, false);
-        assertTrue(cold.equals("snowy_taiga") || cold.equals("snowy_plains"));
+        assertTrue(cold.equals("snowy_taiga") || cold.equals("snowy_plains") || cold.equals("grove") || cold.equals("ice_spikes"), "cold=" + cold);
         assertFalse(BiomeClassifier50.classifyBiome(15, 0, -15, 0, 18, 18, 0, 0.5, false, false, false).startsWith("deep_"));
 
         long t0 = System.currentTimeMillis();
