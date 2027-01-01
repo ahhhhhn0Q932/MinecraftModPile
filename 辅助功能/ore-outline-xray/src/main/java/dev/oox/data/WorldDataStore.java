@@ -91,28 +91,48 @@ public final class WorldDataStore {
         StoreHolder h = stores.get(key);
         if (h == null || (!h.dirty && h.store.size() == 0)) return;
         lastSavedMs = System.currentTimeMillis();
-        try {
+        h.dirty = false;
+        // 流式写出（JsonWriter 直接写文件流），不在堆内存里构建海量临时 List/int[] 对象图或巨型字符串，防 OOM
+        try (com.google.gson.stream.JsonWriter w = new com.google.gson.stream.JsonWriter(
+                Files.newBufferedWriter(DIR.resolve(key + ".json.tmp"), StandardCharsets.UTF_8))) {
             Files.createDirectories(DIR);
-            Map<String, Object> root = new HashMap<>();
-            root.put("worldKey", key);
-            root.put("tombstones", h.tombstones.snapshotForSave());
-            Map<String, List<int[]>> chunks = new HashMap<>();
+            w.beginObject();
+            w.name("worldKey").value(key);
+            w.name("tombstones").beginArray();
+            int tc = 0;
+            for (Long pk : h.tombstones.snapshotForSave()) {
+                if (++tc > 65536) break; // 墓碑上限保护（6.5 万个以内）
+                w.value(pk);
+            }
+            w.endArray();
+            w.name("chunks").beginObject();
+            int cc = 0;
             for (long cp : h.store.keys()) {
                 ChunkOreData d = h.store.get(cp);
-                if (d == null) continue;
-                List<int[]> list = new ArrayList<>();
+                if (d == null || d.isEmpty()) continue;
+                if (++cc > 2048) break; // 每个世界文件最多写 2048 个区块，防超大文件与内存峰值
+                w.name(Long.toString(cp)).beginArray();
                 for (var e : d.byKind.entrySet()) {
+                    int ord = e.getKey().ordinal();
                     for (ChunkOreData.OrePos p : e.getValue()) {
-                        list.add(new int[]{p.x, p.y, p.z, e.getKey().ordinal()});
+                        w.beginArray().value(p.x).value(p.y).value(p.z).value(ord).endArray();
                     }
                 }
-                if (!list.isEmpty()) chunks.put(Long.toString(cp), list);
+                w.endArray();
             }
-            root.put("chunks", chunks);
-            Path f = DIR.resolve(key + ".json");
-            Files.writeString(f, GSON.toJson(root), StandardCharsets.UTF_8);
-            h.dirty = false;
-        } catch (IOException ignored) {
+            w.endObject();
+            w.endObject();
+            // 原子替换：先写 .tmp 再 move，避免写到一半崩溃导致存档文件损坏
+            Path tmp = DIR.resolve(key + ".json.tmp");
+            Path dst = DIR.resolve(key + ".json");
+            try {
+                Files.move(tmp, dst, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException atomicErr) {
+                Files.move(tmp, dst, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (Exception e) {
+            try { Files.deleteIfExists(DIR.resolve(key + ".json.tmp")); } catch (IOException ignored) {}
         }
     }
 
@@ -125,6 +145,7 @@ public final class WorldDataStore {
         try {
             Path f = DIR.resolve(key + ".json");
             if (!Files.exists(f)) return h;
+            if (Files.size(f) > 8 * 1024 * 1024) return h; // 超大缓存文件直接跳过，防反序列化 OOM
             Map<String, Object> root = GSON.fromJson(Files.readString(f, StandardCharsets.UTF_8), Map.class);
             if (root == null) return h;
             Object ts = root.get("tombstones");
@@ -145,7 +166,7 @@ public final class WorldDataStore {
                             byKind.computeIfAbsent(kind, k -> new ArrayList<>())
                                     .add(new ChunkOreData.OrePos(row[0], row[1], row[2], kind));
                         }
-                        h.store.put(new ChunkOreData(cp, byKind));
+                        h.store.putBounded(new ChunkOreData(cp, byKind));
                     } catch (Exception ignored) {}
                 }
             }

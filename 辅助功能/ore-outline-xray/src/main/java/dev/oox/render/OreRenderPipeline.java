@@ -26,6 +26,18 @@ public final class OreRenderPipeline {
 
     private static final float INNER = 0.015f;
 
+    // 复用的全局构建器（BufferBuilder 内部直接内存缓冲可复用，绝不每次 new 分配 Direct Buffer！）
+    private static BufferBuilder fillBuilder;
+    private static BufferBuilder lineBuilder;
+    private static BufferBuilder getFillBuilder() {
+        if (fillBuilder == null) fillBuilder = new BufferBuilder(128 * 1024);
+        return fillBuilder;
+    }
+    private static BufferBuilder getLineBuilder() {
+        if (lineBuilder == null) lineBuilder = new BufferBuilder(128 * 1024);
+        return lineBuilder;
+    }
+
     private OreRenderPipeline() {}
 
     @FunctionalInterface
@@ -70,38 +82,23 @@ public final class OreRenderPipeline {
 
         if (marksOut != null) marksOut.clear();
 
-        // 面 buffer：只有面渲染或点模式才生成；边框模式强制关闭
+        // 面 buffer：复用全局 builder，边框模式完全不用（零分配）
         BufferBuilder fillBb = null;
         boolean hasFill = false;
-        if (faceMode || pointMode) {
-            fillBb = new BufferBuilder(1024 * 1024);
+        if (faceMode) {
+            fillBb = getFillBuilder();
             fillBb.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
         }
 
-        // 线框 buffer：只有非面渲染且非点模式才生成；点模式不画外框线
+        // 线框 buffer：复用全局 builder
         BufferBuilder lineBb = null;
         if (!faceMode && !pointMode) {
-            lineBb = new BufferBuilder(1024 * 1024);
+            lineBb = getLineBuilder();
             lineBb.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
         }
 
         if (pointMode) {
-            // 圆点模式：收集每矿簇中心，画 3D 圆球
-            for (Map.Entry<OreKind, List<ChunkOreData.OrePos>> e : data.byKind.entrySet()) {
-                OreKind kind = e.getKey();
-                List<ChunkOreData.OrePos> list = e.getValue();
-                Set<Long> local = localSet(list);
-                collectClusterMarks(list, kind, marksOut);
-                float[] col = unpack(kind.rgb);
-                for (ClusterMark m : marksOut) {
-                    if (m.kind != kind) continue;
-                    // 只画属于当前区块的标记（归属判定在 Overlay 合并后统一处理，这里按区块附近画不重复由 Overlay 过滤）
-                    if ((m.x >> 4) != ((int) (data.chunkPos >> 32)) || (m.z >> 4) != ((int) (long) data.chunkPos)) continue;
-                    drawSpherePoint(fillBb, m.x + 0.5f, m.y + 0.5f, m.z + 0.5f, 0.24f,
-                            col[0], col[1], col[2], 1.0f);
-                    hasFill = true;
-                }
-            }
+            // 点模式不生成任何 VBO，由屏幕 2D 绘制
         } else if (faceMode) {
             // 面渲染：贪心网格合并矿簇外露面，不画线框
             for (Map.Entry<OreKind, List<ChunkOreData.OrePos>> e : data.byKind.entrySet()) {
@@ -186,13 +183,47 @@ public final class OreRenderPipeline {
         return (((long) x) & 0x3FFFFFFL) << 38 | (((long) z) & 0x3FFFFFFL) << 12 | ((long) y & 0xFFFL);
     }
 
-    private static Set<Long> localSet(List<ChunkOreData.OrePos> list) {
-        HashSet<Long> s = new HashSet<>(Math.max(16, list.size() * 2));
+    private static FastSet localSet(List<ChunkOreData.OrePos> list) {
+        FastSet s = new FastSet(list.size());
         for (ChunkOreData.OrePos p : list) s.add(posKey(p.x, p.y, p.z));
         return s;
     }
 
-    private static boolean sameOre(int x, int y, int z, OreKind kind, Set<Long> local, OreAt lookup) {
+    /** 零装箱的轻量开放寻址集合（int 哈希数组，用完即弃，只分配一个 long[]）。 */
+    public static final class FastSet {
+        private final long[] table;
+        private final int mask;
+        FastSet(int expected) {
+            int cap = 16;
+            while (cap < expected * 2 + 16) cap <<= 1;
+            table = new long[cap];
+            java.util.Arrays.fill(table, Long.MIN_VALUE);
+            mask = cap - 1;
+        }
+        private static int hash(long k) {
+            long h = (k ^ (k >>> 33)) * 0xff51afd7ed558ccdL;
+            h ^= (h >>> 33);
+            return (int) (h & 0x7fffffff);
+        }
+        public void add(long k) {
+            int i = hash(k) & mask;
+            while (table[i] != Long.MIN_VALUE) {
+                if (table[i] == k) return;
+                i = (i + 1) & mask;
+            }
+            table[i] = k;
+        }
+        public boolean contains(long k) {
+            int i = hash(k) & mask;
+            while (table[i] != Long.MIN_VALUE) {
+                if (table[i] == k) return true;
+                i = (i + 1) & mask;
+            }
+            return false;
+        }
+    }
+
+    private static boolean sameOre(int x, int y, int z, OreKind kind, FastSet local, OreAt lookup) {
         if (local.contains(posKey(x, y, z))) return true;
         if (lookup != null) {
             try {
@@ -259,7 +290,7 @@ public final class OreRenderPipeline {
     private static void greedyOutline(BufferBuilder bb, List<ChunkOreData.OrePos> list, OreKind kind,
                                       OreAt lookup, float t, float r, float g, float b) {
         if (list.isEmpty()) return;
-        Set<Long> local = localSet(list);
+        FastSet local = localSet(list);
         for (int dir = 0; dir < 6; dir++) {
             Map<Integer, Map<Integer, Set<Integer>>> planes = new HashMap<>();
             for (ChunkOreData.OrePos p : list) {
@@ -367,7 +398,8 @@ public final class OreRenderPipeline {
     private static void greedyFaces(BufferBuilder bb, List<ChunkOreData.OrePos> list, OreKind kind,
                                     OreAt lookup, float r, float g, float b, float a) {
         if (list.isEmpty()) return;
-        Set<Long> local = localSet(list);
+
+        FastSet local = localSet(list);
 
         // 预收集本矿种所有出现的外露坐标轴范围（只合并本区块内连续共面的面）
         // 6 个面朝向: 0=-X, 1=+X, 2=-Y, 3=+Y, 4=-Z, 5=+Z
@@ -513,7 +545,7 @@ public final class OreRenderPipeline {
 
     private static void drawClusterEdges(BufferBuilder bb, int x, int y, int z, float t,
                                          float r, float g, float b, OreKind kind,
-                                         Set<Long> local, OreAt lookup) {
+                                         FastSet local, OreAt lookup) {
         float h = Math.max(0.005f, t * 0.5f);
         if (!sameOre(x, y, z - 1, kind, local, lookup)) drawFaceFrame(bb, x, y, z, 2, h, r, g, b);
         if (!sameOre(x, y, z + 1, kind, local, lookup)) drawFaceFrame(bb, x, y, z, 3, h, r, g, b);

@@ -37,9 +37,28 @@ public final class ChunkOreData {
     }
 
     public static final class Store {
+        /** 内存中最多缓存的区块数据条目上限（1024 区块通常只占 ~5-15MB，硬封顶防止无限吃内存）。 */
+        public static final int MAX_CHUNKS = 1024;
         private final ConcurrentHashMap<Long, ChunkOreData> map = new ConcurrentHashMap<>();
 
-        public void put(ChunkOreData d) { map.put(d.chunkPos, d); }
+        public void put(ChunkOreData d) {
+            putBounded(d);
+        }
+
+        public void putBounded(ChunkOreData d) {
+            if (d == null) return;
+            map.put(d.chunkPos, d);
+            // 超过上限时快速淘汰一批（近似随机抽删 10%，比维护链表锁开销小且绝不卡线程）
+            if (map.size() > MAX_CHUNKS) {
+                int targetRemove = map.size() - MAX_CHUNKS + MAX_CHUNKS / 10;
+                int removed = 0;
+                for (Long key : map.keySet()) {
+                    if (removed >= targetRemove) break;
+                    if (!key.equals(d.chunkPos) && map.remove(key, map.get(key))) removed++;
+                }
+            }
+        }
+
         public ChunkOreData get(long pos) { return map.get(pos); }
         public void remove(long pos) { map.remove(pos); }
         public int size() { return map.size(); }

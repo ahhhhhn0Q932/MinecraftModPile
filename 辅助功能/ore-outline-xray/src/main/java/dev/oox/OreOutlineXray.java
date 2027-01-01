@@ -158,10 +158,9 @@ public class OreOutlineXray implements ClientModInitializer {
                     int cy = Math.round(m.sy);
                     int size = Math.max(3, Math.round(m.radiusPx * 2f));
                     // 画白色圆形贴图并用 ColorModulator 乘出矿种颜色（RenderSystem.setShaderColor）
-                    float cb = Math.max(0.05f, Math.min(1f, config.colorBrightness));
-                    float r = ((m.rgb >> 16) & 0xFF) / 255f * cb;
-                    float g = ((m.rgb >> 8) & 0xFF) / 255f * cb;
-                    float b = (m.rgb & 0xFF) / 255f * cb;
+                    float r = ((m.rgb >> 16) & 0xFF) / 255f;
+                    float g = ((m.rgb >> 8) & 0xFF) / 255f;
+                    float b = (m.rgb & 0xFF) / 255f;
                     if (pointTexId != null) {
                         // 开启混合，让圆贴图的透明边缘真正透明（画出来才是光滑圆而不是方块）
                         com.mojang.blaze3d.systems.RenderSystem.enableBlend();
@@ -197,10 +196,14 @@ public class OreOutlineXray implements ClientModInitializer {
             String line1 = (config.enabled ? "OOX[开] " : "OOX[关] ") + config.mode + " | 扫描 " + scanner.scannedCount()
                     + " | 预测 " + predictor.store().size()
                     + " | 队列 " + (scanner.pendingCount() + predictor.pendingCount());
-            String line2 = config.enabled ? ("种子: " + (config.manualSeed.isEmpty()
-                    ? (sessionDirty ? "解析中…" : (predictor.session() != null ? "自动" : "不可用"))
-                    : config.manualSeed)) : "按 V 或 /oox on 开启";
-            int w = Math.min(240, Math.max(client.textRenderer.getWidth(line1), client.textRenderer.getWidth(line2)) + 10);
+            Runtime rt = Runtime.getRuntime();
+            long usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024);
+            long maxMb = rt.maxMemory() / (1024 * 1024);
+            String line2 = (config.enabled ? "种子:" + (config.manualSeed.isEmpty()
+                    ? (predictor.session() != null ? "自动" : "无") : config.manualSeed) : "按V或/oox on")
+                    + " | 缓存区块 " + WorldDataStore.store().size()
+                    + " | 堆 " + usedMb + "/" + maxMb + "M";
+            int w = Math.min(340, Math.max(client.textRenderer.getWidth(line1), client.textRenderer.getWidth(line2)) + 10);
             int[] xy = computeHudXY(client, w);
             int x = xy[0], y = xy[1];
             if (config.hudBackground) {
@@ -270,6 +273,7 @@ public class OreOutlineXray implements ClientModInitializer {
             scanner.clear();
             predictor.clear();
             overlay.clear();
+            mergeCache.clear();
         }
         overlayVersion++;
     }
@@ -278,6 +282,7 @@ public class OreOutlineXray implements ClientModInitializer {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.world == null || client.player == null) return;
         sessionDirty = true;
+        mergeCache.clear();
         scanner.clearQueueOnly();
         predictor.clear();
         if (config.mode.equals("SEED") || config.mode.equals("HYBRID")) {
@@ -468,17 +473,62 @@ public class OreOutlineXray implements ClientModInitializer {
 
     // ---- 数据合并 ----
 
+    private static final java.util.Map<Long, CachedMerged> mergeCache = new java.util.HashMap<>();
+
+    private static final class CachedMerged {
+        ChunkOreData srcScanned, srcPred;
+        ChunkOreData merged;
+        int lastShapeHash = Integer.MIN_VALUE;
+        int lastQx = Integer.MIN_VALUE, lastQy = Integer.MIN_VALUE, lastQz = Integer.MIN_VALUE;
+        ChunkOreData finalOut;
+    }
+
     private static ChunkOreData resolveChunk(long chunkPos, int cx, int cz) {
         ChunkOreData scanned = scanner.store().get(chunkPos);
         ChunkOreData predicted = predictor.store().get(chunkPos);
-        ChunkOreData result;
-        if (scanned != null) {
-            result = (predicted == null) ? filterTombstones(scanned) : merge(scanned, predicted);
-        } else {
-            result = predicted == null ? null : filterTombstones(predicted);
+        CachedMerged c = mergeCache.get(chunkPos);
+        if (c == null) { c = new CachedMerged(); mergeCache.put(chunkPos, c); }
+        if (c.srcScanned != scanned || c.srcPred != predicted || (scanned == null && predicted == null)) {
+            c.srcScanned = scanned; c.srcPred = predicted;
+            if (scanned != null) {
+                c.merged = (predicted == null) ? filterTombstones(scanned) : merge(scanned, predicted);
+            } else {
+                c.merged = predicted == null ? null : filterTombstones(predicted);
+            }
+            c.finalOut = null; // 失效范围缓存
         }
-        if (result == null) return null;
-        return applyRangeShape(result);
+        if (c.merged == null) return null;
+        String shape = config.rangeShape;
+        if (shape == null || "OFF".equals(shape)) return c.merged;
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client.player == null) return c.merged;
+        var cam = client.gameRenderer.getCamera().getPos();
+        // 镜头每移动 2 格才重新过滤一次（之前每帧重建新列表导致海量临时对象）
+        int qx = (int) Math.floor(cam.x) >> 1, qy = (int) Math.floor(cam.y) >> 1, qz = (int) Math.floor(cam.z) >> 1;
+        int sh = shape.hashCode() * 31 + config.rangeRadiusBlocks;
+        if (c.finalOut == null || c.lastShapeHash != sh || c.lastQx != qx || c.lastQy != qy || c.lastQz != qz) {
+            c.lastShapeHash = sh; c.lastQx = qx; c.lastQy = qy; c.lastQz = qz;
+            c.finalOut = filterByShape(c.merged, cam.x, cam.y, cam.z, shape, config.rangeRadiusBlocks);
+        }
+        return c.finalOut;
+    }
+
+    private static ChunkOreData filterByShape(ChunkOreData data, double px, double py, double pz,
+                                              String shape, int radius) {
+        double r2 = (double) radius * radius;
+        boolean isSphere = "SPHERE".equals(shape);
+        EnumMap<OreKind, List<ChunkOreData.OrePos>> out = new EnumMap<>(OreKind.class);
+        for (var e : data.byKind.entrySet()) {
+            List<ChunkOreData.OrePos> list = new java.util.ArrayList<>();
+            for (ChunkOreData.OrePos p : e.getValue()) {
+                double dx = (p.x + 0.5) - px, dz = (p.z + 0.5) - pz;
+                double d2 = dx * dx + dz * dz;
+                if (isSphere) { double dy = (p.y + 0.5) - py; d2 += dy * dy; }
+                if (d2 <= r2) list.add(p);
+            }
+            if (!list.isEmpty()) out.put(e.getKey(), list);
+        }
+        return new ChunkOreData(data.chunkPos, out);
     }
 
     /** 按玩家半径的球形/柱形范围过滤矿点（渲染时过滤，数据层保留完整扫描结果）。 */
