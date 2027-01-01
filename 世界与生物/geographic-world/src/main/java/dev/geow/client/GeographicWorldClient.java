@@ -14,11 +14,39 @@ import net.minecraft.text.Text;
 
 /** 客户端：多行地理 HUD（纬度、季节/雨季旱季、当地太阳高度角），仅 5 个预设位置，背景不透明。 */
 public class GeographicWorldClient implements ClientModInitializer {
+    private static int tickCounter = 0;
 
     @Override
     public void onInitializeClient() {
         GeoClientState.register();
         registerClientCommands();
+
+        // Xaero 地图联动：每 5 秒检查纬度线跨越与初始参考路标（自动持久去重）
+        final boolean[] markedOnce = {false};
+        final double[] lastLatBucket = {9999.0};
+        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            if (mc.player == null || mc.world == null) return;
+            dev.geow.geo.LatitudeMath.class.getName(); // 保持类加载
+            tickCounter++;
+            if (tickCounter % 100 != 0) return;
+            var p = GeoClientState.get();
+            double phi = LatitudeMath.latitudeDeg(mc.player.getZ(), p.cycleL, p.zOffset());
+            if (!markedOnce[0] && dev.geow.compat.XaeroMapIntegration.isMinimapLoaded()) {
+                int n = dev.geow.compat.XaeroMapIntegration.markLatitudeLinesForPlayer(mc.player.getX(), p);
+                if (n > 0) {
+                    markedOnce[0] = true;
+                    mc.player.sendMessage(Text.literal("[GeographicWorld] 已在 Xaero 地图标记 赤道/回归线/极圈 等 " + n + " 个纬度参考点（按 M 或 M 键全屏地图查看）"), false);
+                }
+            }
+            double bucket = Math.floor(phi / 10.0) * 10.0; // 每跨越 10° 纬度带边界自动打一个探索路标
+            if (Math.abs(bucket - lastLatBucket[0]) >= 10.0 && lastLatBucket[0] != 9999.0) {
+                if (dev.geow.compat.XaeroMapIntegration.isMinimapLoaded()) {
+                    dev.geow.compat.XaeroMapIntegration.onLatitudeCrossed(
+                            String.format("跨越 %.0f°纬带", bucket), (int) mc.player.getX(), (int) mc.player.getY(), (int) mc.player.getZ(), 0x88CCFF);
+                }
+            }
+            lastLatBucket[0] = bucket;
+        });
 
         HudRenderCallback.EVENT.register((ctx, tickDelta) -> {
             MinecraftClient mc = MinecraftClient.getInstance();
@@ -76,9 +104,27 @@ public class GeographicWorldClient implements ClientModInitializer {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
             dispatcher.register(ClientCommandManager.literal("geo")
                     .executes(ctx -> {
-                        ctx.getSource().sendFeedback(Text.literal("[GeographicWorld] 提示：/geo info 查看当地气候太阳详情，/geo tp <纬度> 按纬度传送，开档界面点「地理世界设置」改尺度。"));
+                        ctx.getSource().sendFeedback(Text.literal("[GeographicWorld] /geo info 详情 | /geo tp <纬度> 传送 | /geo mark <名称> 添加 Xaero 路标 | /geo latlines 标出赤道/回归线/极圈"));
                         return 1;
-                    }));
+                    })
+                    .then(ClientCommandManager.literal("mark")
+                            .then(ClientCommandManager.argument("name", com.mojang.brigadier.arguments.StringArgumentType.greedyString())
+                                    .executes(ctx -> {
+                                        MinecraftClient mc = MinecraftClient.getInstance();
+                                        if (mc.player == null) return 0;
+                                        String name = com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "name");
+                                        boolean ok = dev.geow.compat.XaeroMapIntegration.upsertWaypoint(name, name.substring(0, 1),
+                                                (int) mc.player.getX(), (int) mc.player.getY(), (int) mc.player.getZ(), 0xFFD966);
+                                        ctx.getSource().sendFeedback(Text.literal(ok ? "[GeographicWorld] 已在 Xaero 地图标记：「" + name + "」" : "[GeographicWorld] 未检测到 Xaero 小地图或地图未就绪，安装后可正常使用。"));
+                                        return ok ? 1 : 0;
+                                    })))
+                    .then(ClientCommandManager.literal("latlines").executes(ctx -> {
+                        var p = GeoClientState.get();
+                        double x = MinecraftClient.getInstance().player != null ? MinecraftClient.getInstance().player.getX() : 0;
+                        int n = dev.geow.compat.XaeroMapIntegration.markLatitudeLinesForPlayer(x, p);
+                        ctx.getSource().sendFeedback(Text.literal(n > 0 ? "[GeographicWorld] 已在 Xaero 地图标出 " + n + " 条纬度参考线位置。" : "[GeographicWorld] 未安装 Xaero 小地图，无法标记。"));
+                        return n > 0 ? 1 : 0;
+                    })));
         });
     }
 }

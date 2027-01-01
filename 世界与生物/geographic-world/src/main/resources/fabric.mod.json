@@ -4,7 +4,9 @@
   "version": "${version}",
   "name": "更地理的世界 (Geographic World)",
   "description": "理想地球式板块地形、移动气压带与风平流气候、纬度循环与四季太阳高度、真实天文与月相的地理模拟 Mod。",
-  "authors": ["ahhhhhn0Q932"],
+  "authors": [
+    "ahhhhhn0Q932"
+  ],
   "license": "MIT",
   "environment": "*",
   "entrypoints": {
@@ -29,6 +31,8 @@
   },
   "suggests": {
     "modmenu": "*",
-    "cloth-config2": "*"
+    "cloth-config2": "*",
+    "xaerominimap": "*",
+    "xaeroworldmap": "*"
   }
 }

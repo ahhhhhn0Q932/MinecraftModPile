@@ -13,7 +13,7 @@ import org.slf4j.LoggerFactory;
 /** 主入口：参数 NBT 持久化锁定、网络同步与地理命令。 */
 public class GeographicWorld implements ModInitializer {
     public static final String MOD_ID = "geographic_world";
-    public static final String VERSION = "0.3.4";
+    public static final String VERSION = "0.4.1";
     public static final Logger LOGGER = LoggerFactory.getLogger("GeographicWorld");
 
     @Override
