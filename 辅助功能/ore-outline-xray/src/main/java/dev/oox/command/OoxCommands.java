@@ -121,6 +121,38 @@ public final class OoxCommands {
                         }
                         return 1;
                     }))
+                    .then(ClientCommandManager.literal("style")
+                            .then(ClientCommandManager.argument("name", StringArgumentType.word())
+                                    .executes(ctx -> {
+                                        String s = StringArgumentType.getString(ctx, "name").toLowerCase();
+                                        OoxConfig c = OreOutlineXray.config();
+                                        switch (s) {
+                                            case "perblock", "block", "方块" -> c.outlineStyle = "PER_BLOCK";
+                                            case "cluster", "c", "描边" -> c.outlineStyle = "CLUSTER";
+                                            case "box", "vein", "外接" -> c.outlineStyle = "VEIN_BOX";
+                                            case "point", "p", "点" -> c.outlineStyle = "POINT";
+                                            default -> { ctx.getSource().sendError(Text.literal("[OOX] 样式: perblock / cluster / box / point")); return 0; }
+                                        }
+                                        c.save();
+                                        OreOutlineXray.onConfigChanged();
+                                        ctx.getSource().sendFeedback(Text.literal("[OOX] 样式=" + c.outlineStyle));
+                                        return 1;
+                                    })))
+                    .then(ClientCommandManager.literal("render")
+                            .then(ClientCommandManager.argument("mode", StringArgumentType.word())
+                                    .executes(ctx -> {
+                                        String m = StringArgumentType.getString(ctx, "mode").toUpperCase();
+                                        if (!m.equals("BORDER") && !m.equals("FACE")) {
+                                            ctx.getSource().sendError(Text.literal("[OOX] 渲染方式: border 或 face"));
+                                            return 0;
+                                        }
+                                        OoxConfig c = OreOutlineXray.config();
+                                        c.renderMode = m;
+                                        c.save();
+                                        OreOutlineXray.onConfigChanged();
+                                        ctx.getSource().sendFeedback(Text.literal("[OOX] 边框/面=" + m));
+                                        return 1;
+                                    })))
                     .then(ClientCommandManager.literal("hudmove").executes(ctx -> {
                         net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
                         mc.setScreen(new dev.oox.compat.OoxHudMoveScreen(mc.currentScreen));

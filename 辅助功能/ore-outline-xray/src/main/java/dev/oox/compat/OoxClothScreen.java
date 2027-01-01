@@ -112,8 +112,23 @@ public final class OoxClothScreen {
         ConfigCategory render = builder.getOrCreateCategory(Text.literal("渲染"));
         render.addEntry(eb.startEnumSelector(Text.literal("样式"), Style.class, Style.of(c.outlineStyle))
                 .setDefaultValue(Style.PER_BLOCK)
-                .setTooltip(Text.literal("逐方块框线 / 矿簇描边（只画外轮廓，类发光） / 矿簇外接框"))
+                .setTooltip(Text.literal("逐方块框线 / 矿簇描边（贴合矿簇阶梯外轮廓，P2 效果，推荐） / 矿簇外接框 / 点模式（矿簇中心画点）"))
                 .setSaveConsumer(v -> c.outlineStyle = v.name())
+                .build());
+        render.addEntry(eb.startEnumSelector(Text.literal("边框 / 面渲染"), RenderMode.class, RenderMode.of(c.renderMode))
+                .setDefaultValue(RenderMode.BORDER)
+                .setTooltip(Text.literal("边框渲染：画线框\n面渲染：只画矿簇最外层的面（矿与矿之间的内面不画），提亮半透明"))
+                .setSaveConsumer(v -> c.renderMode = v.name())
+                .build());
+        render.addEntry(eb.startBooleanToggle(Text.literal("点模式显示数量数字"), c.pointLabelEnabled)
+                .setDefaultValue(true)
+                .setTooltip(Text.literal("点模式下，在距离内的矿簇点上方显示数量（2D 文字，始终朝向屏幕）"))
+                .setSaveConsumer(v -> c.pointLabelEnabled = v)
+                .build());
+        render.addEntry(eb.startIntSlider(Text.literal("数字显示距离（格）"), c.pointLabelDistance, 0, 64)
+                .setDefaultValue(8)
+                .setTooltip(Text.literal("默认 8 格 = 0.5 区块。小于此距离显示数量，远处只显示点"))
+                .setSaveConsumer(v -> c.pointLabelDistance = v)
                 .build());
         // 线宽用整数滑条 10..200 映射 0.01..0.20，拖动更顺滑
         render.addEntry(eb.startIntSlider(Text.literal("线框粗细"), Math.round(c.lineThickness * 1000f), 10, 200)
@@ -229,8 +244,24 @@ public final class OoxClothScreen {
         }
     }
 
+    public enum RenderMode {
+        BORDER, FACE;
+
+        static RenderMode of(String s) {
+            try { return RenderMode.valueOf(s); } catch (Exception e) { return BORDER; }
+        }
+
+        @Override
+        public String toString() {
+            return switch (this) {
+                case BORDER -> "边框渲染";
+                case FACE -> "面渲染（矿簇外露面）";
+            };
+        }
+    }
+
     public enum Style {
-        PER_BLOCK, CLUSTER, VEIN_BOX;
+        PER_BLOCK, CLUSTER, VEIN_BOX, POINT;
 
         static Style of(String s) {
             if ("CHUNK_OUTLINE".equals(s)) return CLUSTER;
@@ -244,9 +275,10 @@ public final class OoxClothScreen {
         @Override
         public String toString() {
             return switch (this) {
-                case PER_BLOCK -> "逐方块框线（最密集）";
-                case CLUSTER -> "矿簇描边（只画外轮廓）";
-                case VEIN_BOX -> "矿簇外接框（最省）";
+                case PER_BLOCK -> "逐方块框线";
+                case CLUSTER -> "矿簇描边（贴合外形，P2）";
+                case VEIN_BOX -> "矿簇外接框（长方体）";
+                case POINT -> "点模式（矿簇中心点）";
             };
         }
     }
