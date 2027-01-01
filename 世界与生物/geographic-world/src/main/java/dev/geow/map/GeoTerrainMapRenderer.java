@@ -22,7 +22,30 @@ public final class GeoTerrainMapRenderer {
         int bestX = cx, bestZ = cz; double bestH = -1e9;
         int[] heights = new int[size * size];
         String[] keys = new String[size * size];
+        // 降采样：当像素间距 < 8 格时按 8 格粗网格计算，临近像素共享最近粗格高度与群系（大幅加速渲染）
+        int coarse = Math.max(1, (int) Math.round(Math.max(scale, 8.0) / scale));
+        int coarseN = (size + coarse - 1) / coarse;
+        double[] coarseH = new double[coarseN * coarseN];
+        String[] coarseK = new String[coarseN * coarseN];
+        for (int cy = 0; cy < coarseN; cy++) {
+            int wz = (int) Math.round(cz - half + Math.min(size - 1, cy * coarse) * scale);
+            for (int cx2 = 0; cx2 < coarseN; cx2++) {
+                int wx = (int) Math.round(cx - half + Math.min(size - 1, cx2 * coarse) * scale);
+                double h = GeoHeightMath.surfaceHeight(wx, wz, seed, -58, 636, dev.geow.world.GeoWorldContext.params().landFraction, dev.geow.world.GeoWorldContext.params().plateStrength);
+                coarseH[cy * coarseN + cx2] = h;
+                if (h > bestH) { bestH = h; bestX = wx; bestZ = wz; }
+                coarseK[cy * coarseN + cx2] = dev.geow.worldgen.biome.GeoBiomeSource.classifyKeyStatic(wx, wz, seed, cycleL, spawnLat);
+            }
+        }
         for (int py = 0; py < size; py++) {
+            for (int px = 0; px < size; px++) {
+                int ci = (py / coarse) * coarseN + (px / coarse);
+                int h = (int) coarseH[ci];
+                heights[py * size + px] = h;
+                keys[py * size + px] = coarseK[ci];
+            }
+        }
+        if (false) for (int py = 0; py < size; py++) {
             int wz = (int) Math.round(cz - half + py * scale);
             for (int px = 0; px < size; px++) {
                 int wx = (int) Math.round(cx - half + px * scale);

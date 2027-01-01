@@ -15,6 +15,8 @@ import net.minecraft.text.Text;
 /** 客户端：多行地理 HUD（纬度、季节/雨季旱季、当地太阳高度角），仅 5 个预设位置，背景不透明。 */
 public class GeographicWorldClient implements ClientModInitializer {
     private static int tickCounter = 0;
+    private static long lastHudKey = Long.MIN_VALUE, lastHudBucket = Long.MIN_VALUE;
+    private static dev.geow.worldgen.climate.GeographyField.Sample cachedGs = null;
 
     @Override
     public void onInitializeClient() {
@@ -79,7 +81,13 @@ public class GeographicWorldClient implements ClientModInitializer {
             boolean debug = dev.geow.GeoConfig.get().hudDebugMode;
             String l1 = String.format("%.1f°%s Y%d(%d) %s 日%.0f°", Math.abs(phi), dir, (int) mc.player.getY(), groundY, season, sunAlt);
             long seed = dev.geow.worldgen.GeoSeedHolder.getSeed();
-            var gs = dev.geow.worldgen.biome.GeoBiomeSource.sampleFull((int) x, (int) z, seed, p.cycleL, p.spawnLatDeg, p.yearDays, p.obliquityDeg, doy);
+            // 性能缓存：按 4格 quart 桶 + 半天 doy 桶缓存气候样本（跨桶才重算，避免每帧数千次板块采样）
+            long hudBucket = (long) (doy * 2);
+            long hudKey = (((long) ((int) x >> 2)) << 32) ^ ((long) ((int) z >> 2) & 0xFFFFFFFFL);
+            var gs = (hudKey == lastHudKey && hudBucket == lastHudBucket && cachedGs != null)
+                    ? cachedGs
+                    : dev.geow.worldgen.biome.GeoBiomeSource.sampleFull((int) x, (int) z, seed, p.cycleL, p.spawnLatDeg, p.yearDays, p.obliquityDeg, doy);
+            lastHudKey = hudKey; lastHudBucket = hudBucket; cachedGs = gs;
             String key = gs.biomeKey();
             String l2 = dev.geow.worldgen.biome.GeoBiomeSource.naturalBandCN(key) + "·" + gs.climateType();
             String l3 = String.format("T%.1f°C P%.0fmm 风(%.1f,%.1f)", gs.tMean(), gs.precipMm(), gs.windX(), gs.windZ());

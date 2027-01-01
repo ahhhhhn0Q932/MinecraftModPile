@@ -17,13 +17,35 @@ public final class GeographyField {
 
     public static final double SEA_LEVEL = 64.0;
 
+    private static double pLF() { return dev.geow.world.GeoWorldContext.params().landFraction; }
+    private static double pST() { return dev.geow.world.GeoWorldContext.params().plateStrength; }
+
+    private static final int H_CACHE_CAP = 32768;
+    private static final java.util.concurrent.ConcurrentHashMap<Long, Double> H_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+    public static int[] layeredTable(net.minecraft.util.math.ChunkPos cp, long seed, int minY, int maxY, double landFraction, double strength) {
+        return dev.geow.worldgen.chunk.GeoHeightMath.buildColumnHeightTable(cp, seed, minY, maxY, landFraction, strength);
+    }
+
+    public static double cachedHeight(double x, double z, long seed, double landFraction, double strength) {
+        long qx = (long) Math.floor(x / 4.0), qz = (long) Math.floor(z / 4.0);
+        long key = (qx * 341873128712L) ^ (qz * 132897987541L) ^ (Double.hashCode(landFraction + strength) * 31L);
+        Double v = H_CACHE.get(key);
+        if (v != null) return v;
+        double h = GeoHeightMath.surfaceHeight(qx * 4.0, qz * 4.0, seed, dev.geow.world.GeoWorldContext.minYParam(),
+                dev.geow.world.GeoWorldContext.maxYParam(), landFraction, strength);
+        if (H_CACHE.size() > H_CACHE_CAP) H_CACHE.clear();
+        H_CACHE.put(key, h);
+        return h;
+    }
+
     public static Sample sample(double bx, double bz, long seed, double cycleL, double spawnLat, double yearDays, double obliquity, double doy) {
         double zOff = (cycleL / (2.0 * Math.PI)) * Math.asin(Math.max(-1.0, Math.min(1.0, spawnLat / 90.0)));
         double lat = LatitudeMath.latitudeDeg(bz, cycleL, zOff);
 
-        double h = GeoHeightMath.surfaceHeight(bx, bz, seed, -64.0, 636.0, 0.45);
-        double hx = GeoHeightMath.surfaceHeight(bx + 8, bz, seed, -64.0, 636.0, 0.45);
-        double hz = GeoHeightMath.surfaceHeight(bx, bz + 8, seed, -64.0, 636.0, 0.45);
+        double lf = pLF(), st = pST();
+        double h = cachedHeight(bx, bz, seed, lf, st);
+        double hx = cachedHeight(bx + 8, bz, seed, lf, st);
+        double hz = cachedHeight(bx, bz + 8, seed, lf, st);
         double slope = Math.max(Math.abs(hx - h), Math.abs(hz - h)) / 8.0;
         double waterDepth = Math.max(0.0, SEA_LEVEL - h);
         double relAlt = Math.max(0.0, h - SEA_LEVEL);
@@ -35,10 +57,10 @@ public final class GeographyField {
         double oceanProximity = 1.0 - Math.min(1.0, distToSea / 1500.0);
 
         // 2. 风场（局地梯度 + 地转偏向风/经验风带）
-        double gradX = (GeoHeightMath.surfaceHeight(bx + 32, bz, seed, -64, 636, 0.45)
-                      - GeoHeightMath.surfaceHeight(bx - 32, bz, seed, -64, 636, 0.45)) / 64.0 * 16.0;
-        double gradZ = (GeoHeightMath.surfaceHeight(bx, bz + 32, seed, -64, 636, 0.45)
-                      - GeoHeightMath.surfaceHeight(bx, bz - 32, seed, -64, 636, 0.45)) / 64.0 * 16.0;
+        double gradX = (cachedHeight(bx + 32, bz, seed, lf, st)
+                      - cachedHeight(bx - 32, bz, seed, lf, st)) / 64.0 * 16.0;
+        double gradZ = (cachedHeight(bx, bz + 32, seed, lf, st)
+                      - cachedHeight(bx, bz - 32, seed, lf, st)) / 64.0 * 16.0;
         double[] wind = WindMath.windVector(lat, doy, true, gradX, gradZ);
 
         // 3. 风轨迹水汽平流（逆着风吹来的方向回溯 5 步，累计海面水汽补给与陆地摩擦损失）
@@ -60,54 +82,57 @@ public final class GeographyField {
         // 5. 降水：移动气压带基准 + 雨型（地中海/季风）+ 风海程水汽 + 地形雨影
         double shift = obliquity > 0 ? (5.7 * (obliquityDegDelta(doy, obliquity, yearDays) / 23.44)) : 5.7 * Math.sin(2 * Math.PI * doy / yearDays);
         double relEq = Math.abs(lat - shift);
+        double dEq = relEq;
+        double s = Math.sin(2.0 * Math.PI * (doy - 12.0) / yearDays) * (lat >= 0 ? 1.0 : -1.0); // 本地夏半年因子（夏正冬负）
         double subHiLat = 25.0 + shift;
         double dSub = Math.min(Math.abs(lat - subHiLat), Math.abs(lat + subHiLat));
         double relWest = Math.min(Math.abs(lat - (-50.0 + shift)), Math.abs(lat - (50.0 + shift)));
         double baseMm = relEq < 8.5 ? 1950.0 : dSub < 4.5 ? 130.0 : dSub < 8.0 ? 340.0 : relWest < 13.0 ? 980.0 : relEq < 32.0 ? 480.0 : 330.0;
 
-        // 雨型：副高控制带（lat 25~38）偏大陆西岸→地中海（夏干冬湿）；东岸→季风（夏湿冬干）
-        boolean westSide = westSideCoast(bx, bz, seed);
-        boolean eastSide = eastSideCoast(bx, bz, seed);
-        double s = Math.sin(2.0 * Math.PI * doy / yearDays) * (lat >= 0 ? 1.0 : -1.0); // 本地夏半年正
-        double summerPrecip = baseMm, winterPrecip = baseMm;
-        if (absLat >= 24.0 && absLat <= 39.0 && westSide) {
-            // 地中海型：夏季副高控制干、冬季西风带南移湿
-            summerPrecip = 130.0 + 120.0 * oceanProximity;
-            winterPrecip = 980.0 + 180.0 * oceanProximity;
-        } else if (absLat >= 8.0 && absLat <= 38.0 && eastSide) {
-            // 季风型：夏季来自海洋季风水汽丰沛、冬季干冷
-            summerPrecip = 1150.0 + 1100.0 * fetch;
-            winterPrecip = 140.0 + 160.0 * oceanProximity;
+        // 雨型（抛弃死板东西岸标签，改由「风向相对于地形的迎风坡/离岸流」决定）：计算海岸朝向（由本地海向梯度）与风的夹角
+        double toSeaX = (cachedHeight(bx + 200, bz, seed, lf, st) < 64 ? 200 : 0) - (cachedHeight(bx - 200, bz, seed, lf, st) < 64 ? 200 : 0);
+        double toSeaZ = (cachedHeight(bx, bz + 200, seed, lf, st) < 64 ? 200 : 0) - (cachedHeight(bx, bz - 200, seed, lf, st) < 64 ? 200 : 0);
+        double tLen = Math.hypot(toSeaX, toSeaZ);
+        double onshore = tLen > 1 ? (-(wind[0] * toSeaX + wind[1] * toSeaZ) / (Math.hypot(wind[0], wind[1]) * tLen + 1e-6)) : 0; // >0=风从海吹向陆（向岸风）
+        boolean onshoreFlow = onshore > 0.2 && fetch > 0.45; // 地理解剖：风从海洋向岸吹（向岸风）的海岸带 // 夏季偏南/向岸海洋气流带来季风水汽
+        boolean offshoreFlow = onshore < -0.25;
+
+        double summerPrecip = baseMm, winterPrecip = baseMm; // 单位：月均 mm/月（夏半年均、冬半年均）
+        if (absLat >= 8.0 && absLat <= 38.0 && (onshoreFlow || (tLen > 1 && fetch > 0.55 && Math.abs(onshore) < 0.35))) {
+            // 季风型（夏季风海洋向岸风送来丰沛水汽）：夏湿冬干
+            summerPrecip = 140.0 + 170.0 * fetch;
+            winterPrecip = 14.0 + 16.0 * oceanProximity;
+        } else if (absLat >= 24.0 && absLat <= 39.0 && dSub < 13.0) {
+            // 地中海雨型（夏季副高控制干燥、冬季西风带南移带来锋面雨，位于非季风向岸风区）：夏干冬湿
+            summerPrecip = 14.0 + 16.0 * oceanProximity;
+            winterPrecip = 95.0 + 45.0 * fetch;
         } else if (absLat < 22.0) {
-            // 热带辐合带季节性北/南移：赤道全年多雨；10°~22° 夏雨冬干（萨瓦纳）
-            double bandPull = (lat >= 0 ? 1 : -1) * s * 9.0;
-            double proxToItcz = Math.abs(lat - (bandPull + shift * 0.5));
-            double wetness = proxToItcz < 8.0 ? 1.0 : Math.max(0.15, 1.0 - (proxToItcz - 8.0) / 16.0);
-            summerPrecip = (absLat < 7.0 ? 1900.0 : 1450.0 * wetness + 120.0) * (0.65 + 0.7 * fetch);
-            winterPrecip = (absLat < 7.0 ? 1650.0 : 140.0 + 400.0 * (1.0 - wetness)) * (0.65 + 0.7 * fetch);
+            // 热带 ITCZ 季节性移动
+            double t = (s + 1.0) * 0.5;
+            summerPrecip = absLat < 7.5 ? 158.0 : (60.0 + 105.0 * t);
+            winterPrecip = absLat < 7.5 ? 145.0 : (14.0 + 60.0 * t);
         } else if (absLat > 40.0) {
-            // 温带/寒带西风降水与海陆位置强相关
-            summerPrecip = baseMm * (0.45 + 0.95 * fetch);
-            winterPrecip = baseMm * (0.45 + 0.95 * fetch);
+            summerPrecip = baseMm / 12.0 * (0.75 + 0.4 * fetch);
+            winterPrecip = baseMm / 12.0 * (0.75 + 0.4 * fetch);
         }
-        // 风轨迹与大陆内部干旱衰减
-        double fetchFactor = (0.65 + 0.65 * fetch) * (1.0 - 0.25 * continentality);
-        double anomaly = 1.0 + 0.35 * GeoHashes.fbm2(bx / 2600.0, bz / 2600.0, seed + 913L, 2)
-                             + 0.28 * GeoHashes.fbm2(bx / 1400.0, bz / 1400.0, seed + 77L, 2);
-        // 地形雨影：逆风方向平均山脊高于本处时降水下降
+        double fetchFactor = (0.65 + 0.6 * fetch) * (1.0 - 0.28 * continentality);
+        double anomaly = 1.0 + 0.32 * GeoHashes.fbm2(bx / 2600.0, bz / 2600.0, seed + 913L, 2)
+                             + 0.25 * GeoHashes.fbm2(bx / 1400.0, bz / 1400.0, seed + 77L, 2);
         double upwindElev = upwindHeightMean(bx, bz, wind, seed);
         double shadow = ClimateMath.rainShadowFactor(upwindElev * 16.0, relAlt * 16.0);
-        summerPrecip = Math.max(30.0, summerPrecip * fetchFactor * anomaly * shadow * 0.5);
-        winterPrecip = Math.max(20.0, winterPrecip * fetchFactor * anomaly * shadow * 0.5);
-        double precip = (summerPrecip + winterPrecip) * 0.5;
-        // 深内陆副高核心强制干旱上限
-        if (continentality > 0.65 && dSub < 7.0) precip = Math.min(precip, 220.0);
-        if (Math.abs(lat - shift) < 7.5) precip = Math.max(precip, 1650.0); // 赤道辐合带核心多雨保底
-        double soil = Math.min(0.65, Math.max(0.05, precip / 1700.0 + 0.12 * fetch));
+        summerPrecip = Math.max(2.0, summerPrecip * fetchFactor * anomaly * shadow);
+        winterPrecip = Math.max(1.5, winterPrecip * fetchFactor * anomaly * shadow);
+        // 年降水量 mm/年 = 夏冬两半年均月雨量的平均 × 12（量纲严格统一）
+        double annualPrecip = (summerPrecip + winterPrecip) * 0.5 * 12.0;
+        if (continentality > 0.68 && dSub < 6.5) annualPrecip = Math.min(annualPrecip, 230.0);
+        if (dEq < 7.0) annualPrecip = Math.max(annualPrecip, 1700.0); // 赤道辐合带多雨保底
+        double precip = annualPrecip;
+        double soil = Math.min(0.65, Math.max(0.05, precip / 1700.0 + 0.10 * fetch));
 
-        // 季节雨型标志（供地中海/季风判断）
-        boolean summerWet = summerPrecip > winterPrecip * 1.25;
-        boolean winterWet = winterPrecip > summerPrecip * 1.25;
+        boolean summerWet = summerPrecip > winterPrecip * 1.3;
+        boolean winterWet = winterPrecip > summerPrecip * 1.3;
+        summerPrecip = summerPrecip * 6.0; // Sample 输出夏半年总量 mm
+        winterPrecip = winterPrecip * 6.0; // Sample 输出冬半年总量 mm
 
         String key = waterDepth > 0.5 ? oceanBiome(waterDepth, tNow)
                 : BiomeClassifier50.classifyBiome(waterDepth, 0, relAlt, slope, tNow, tMean, precip, soil,
@@ -119,6 +144,11 @@ public final class GeographyField {
         String ctype = BiomeClassifier50.climateType12(lat, tMean, precip, summerWet, winterWet);
         return new Sample(lat, h, waterDepth, relAlt, slope, tSummer, tWinter, tMean, tNow, continentality,
                 precip, soil, summerPrecip, winterPrecip, summerWet, winterWet, wind[0], wind[1], key, ctype);
+    }
+
+    private static boolean coastOrOffshore(boolean offshoreFlow, double oceanProximity) {
+        // 副高沿岸地中海在「离岸流为主（夏季下沉干热）或半内陆迎风弱」处出现
+        return offshoreFlow || oceanProximity < 0.85;
     }
 
     private static double obliquityDegDelta(double doy, double obliquity, double yearDays) {
@@ -144,24 +174,24 @@ public final class GeographyField {
         boolean allSea = true;
         for (int k = 1; k <= 4; k++) {
             int d = k * 45;
-            if (GeoHeightMath.surfaceHeight(bx + d, bz, seed, -64, 636, 0.45) >= 64) allSea = false;
-            if (GeoHeightMath.surfaceHeight(bx - d, bz, seed, -64, 636, 0.45) >= 64) allSea = false;
-            if (GeoHeightMath.surfaceHeight(bx, bz + d, seed, -64, 636, 0.45) >= 64) allSea = false;
-            if (GeoHeightMath.surfaceHeight(bx, bz - d, seed, -64, 636, 0.45) >= 64) allSea = false;
+            if (cachedHeight(bx + d, bz, seed, pLF(), pST()) >= 64) allSea = false;
+            if (cachedHeight(bx - d, bz, seed, pLF(), pST()) >= 64) allSea = false;
+            if (cachedHeight(bx, bz + d, seed, pLF(), pST()) >= 64) allSea = false;
+            if (cachedHeight(bx, bz - d, seed, pLF(), pST()) >= 64) allSea = false;
         }
         return allSea && h < 73;
     }
 
     private static double distanceToSea(double bx, double bz, long seed, double maxDist) {
-        if (GeoHeightMath.surfaceHeight(bx, bz, seed, -64, 636, 0.45) < 64.0) return 0.0;
+        if (cachedHeight(bx, bz, seed, pLF(), pST()) < 64.0) return 0.0;
         double best = maxDist;
-        for (int a = 0; a < 4; a++) {
-            double ang = a * Math.PI / 2.0;
+        for (int a = 0; a < 8; a++) {
+            double ang = a * Math.PI / 4.0;
             double dx = Math.cos(ang), dz = Math.sin(ang);
             // 阶梯探测 64, 160, 320, 640, 1200, 2200, 4000
             double[] steps = {400, 1100, 2400, 4500};
             for (double d : steps) {
-                if (GeoHeightMath.surfaceHeight(bx + dx * d, bz + dz * d, seed, -64, 636, 0.45) < 64.0) {
+                if (cachedHeight(bx + dx * d, bz + dz * d, seed, pLF(), pST()) < 64.0) {
                     best = Math.min(best, d); break;
                 }
             }
@@ -178,7 +208,7 @@ public final class GeographyField {
         double[] dists = {250, 650, 1400, 2600, 4200};
         for (int i = 0; i < dists.length; i++) {
             double d = dists[i];
-            double hh = GeoHeightMath.surfaceHeight(bx - wx * d, bz - wz * d, seed, -64, 636, 0.45);
+            double hh = cachedHeight(bx - wx * d, bz - wz * d, seed, pLF(), pST());
             double w = 1.0 / (1.0 + i * 0.4);
             totalW += w;
             if (hh < 64.0) seaCount += w;
@@ -193,35 +223,13 @@ public final class GeographyField {
         wx /= len; wz /= len;
         double sum = 0;
         for (double d : new double[]{120, 250, 450}) {
-            double h = GeoHeightMath.surfaceHeight(bx - wx * d, bz - wz * d, seed, -64, 636, 0.45);
+            double h = cachedHeight(bx - wx * d, bz - wz * d, seed, pLF(), pST());
             sum += Math.max(0, h - 64);
         }
         return sum / 3.0;
     }
 
-    private static boolean westSideCoast(double bx, double bz, long seed) {
-        boolean westSea = GeoHeightMath.surfaceHeight(bx - 600, bz, seed, -64, 636, 0.45) < 64;
-        boolean eastLand = GeoHeightMath.surfaceHeight(bx + 600, bz, seed, -64, 636, 0.45) >= 64;
-        return westSea && eastLand;
-    }
 
-    private static boolean eastSideCoast(double bx, double bz, long seed) {
-        boolean eastSea = GeoHeightMath.surfaceHeight(bx + 600, bz, seed, -64, 636, 0.45) < 64;
-        boolean westLand = GeoHeightMath.surfaceHeight(bx - 600, bz, seed, -64, 636, 0.45) >= 64;
-        return eastSea && westLand;
-    }
 
-    private static boolean isWestSide(double bx, double bz, long seed, double fetch) {
-        // 相对风来向：盛行西风（风向东吹，风来自西）时西侧面朝大洋→地中海
-        // 用更简单几何判据：向东探测更深处大洋、向西探测为陆地（本列处于大陆西海岸）
-        double westDepth = -GeoHeightMath.surfaceHeight(bx - 350, bz, seed, -64, 636, 0.45);
-        double eastDepth = -GeoHeightMath.surfaceHeight(bx + 350, bz, seed, -64, 636, 0.45);
-        return westDepth < 60 && eastDepth > westDepth;
-    }
 
-    private static boolean isEastSide(double bx, double bz, long seed, double fetch) {
-        boolean eastSea = GeoHeightMath.surfaceHeight(bx + 350, bz, seed, -64, 636, 0.45) < 64;
-        boolean westSea = GeoHeightMath.surfaceHeight(bx - 350, bz, seed, -64, 636, 0.45) < 64;
-        return eastSea && !westSea;
-    }
 }

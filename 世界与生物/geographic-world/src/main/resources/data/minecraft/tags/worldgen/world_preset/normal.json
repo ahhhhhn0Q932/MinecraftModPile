@@ -1,11 +1,6 @@
 {
-  "replace": true,
+  "replace": false,
   "values": [
-    "geographic_world:geographic",
-    "minecraft:normal",
-    "minecraft:flat",
-    "minecraft:large_biomes",
-    "minecraft:amplified",
-    "minecraft:single_biome_surface"
+    "geographic_world:geographic"
   ]
 }

@@ -17,13 +17,14 @@ public class GeoWorldParams extends PersistentState {
     public double lonCycleL = GeoConstants.DEFAULT_LON_CYCLE;
 
     public int worldHeightTop = 576;
-    public double plateStrength = 1.0;
+    public double plateStrength = 1.35;
     public double landFraction = 0.45;
     public boolean physicalWindEnabled = true;
     public boolean oreGeoEnabled = false;
 
     /** 创建世界时锁定的种子（客户端取 worldCreator.getSeed() 解析，若为空则开服后回填真实世界种子） */
     public long worldSeed = 0L;
+    public boolean locked = false;
 
     public static GeoWorldParams createDefault() { return new GeoWorldParams(); }
 
@@ -36,6 +37,8 @@ public class GeoWorldParams extends PersistentState {
         p.obliquityDeg = c.obliquityDeg;
         p.lonCycleL = c.lonCycleL;
         p.worldHeightTop = c.worldHeightTop;
+        p.plateStrength = c.plateStrength;
+        p.landFraction = c.landFraction;
         p.physicalWindEnabled = c.physicalWindEnabled;
         p.oreGeoEnabled = c.oreGeoEnabled;
         return p;
@@ -64,6 +67,7 @@ public class GeoWorldParams extends PersistentState {
         nbt.putBoolean("physicalWindEnabled", physicalWindEnabled);
         nbt.putBoolean("oreGeoEnabled", oreGeoEnabled);
         nbt.putLong("worldSeed", worldSeed);
+        nbt.putBoolean("locked", locked);
         return nbt;
     }
 
@@ -80,6 +84,7 @@ public class GeoWorldParams extends PersistentState {
         if (nbt.contains("physicalWindEnabled")) p.physicalWindEnabled = nbt.getBoolean("physicalWindEnabled");
         if (nbt.contains("oreGeoEnabled")) p.oreGeoEnabled = nbt.getBoolean("oreGeoEnabled");
         if (nbt.contains("worldSeed")) p.worldSeed = nbt.getLong("worldSeed");
+        p.locked = nbt.getBoolean("locked");
         return p;
     }
 }

@@ -25,24 +25,38 @@ public final class StructureFoundationFixer {
         BlockPos.Mutable pos = new BlockPos.Mutable();
         BlockPos.Mutable downPos = new BlockPos.Mutable();
 
+        // 性能短路：本区块没有任何结构起点 → 直接返回，绝不全区块扫描 45 万次 getBlockState
+        boolean anyStructure = false;
+        for (var entry : chunk.getStructureStarts().values()) {
+            if (entry != null && entry.hasChildren()) { anyStructure = true; break; }
+        }
+        if (!anyStructure) return;
+
+        int minH = Integer.MAX_VALUE, maxH = 0;
+        for (int x = 0; x < 16; x += 2)
+            for (int z = 0; z < 16; z += 2) {
+                int top = world.getTopY(net.minecraft.world.Heightmap.Type.WORLD_SURFACE_WG, startX + x, startZ + z);
+                if (top > 0) { minH = Math.min(minH, top); maxH = Math.max(maxH, top); }
+            }
+        if (maxH <= 0) { minH = 68; maxH = 128; }
+        int scanTop = Math.min(world.getTopY() - 2, maxH + 36);
+        int scanBottom = Math.max(seaLevel + 1, minH - 4);
+
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
                 int wx = startX + x, wz = startZ + z;
-                // 从高度 90 到 240 扫描这一列是否有建筑悬空构件
-                for (int y = 240; y >= seaLevel + 1; y--) {
+                for (int y = scanTop; y >= scanBottom; y--) {
                     BlockState st = world.getBlockState(pos.set(wx, y, wz));
                     if (!isStructureMaterial(st)) continue;
-                    // 该构件正下方一格如果是空气或水（悬空），则补桩向下到底
                     BlockState below = world.getBlockState(downPos.set(wx, y - 1, wz));
                     if (below.isAir() || below.getFluidState().isIn(net.minecraft.registry.tag.FluidTags.WATER)) {
                         boolean woodMat = st.isIn(BlockTags.LOGS) || st.isIn(BlockTags.PLANKS) || st.isOf(Blocks.OAK_FENCE);
                         int floorY = -1;
-                        for (int dy = 1; dy <= 28; dy++) {
+                        for (int dy = 1; dy <= 24; dy++) {
                             BlockState check = world.getBlockState(downPos.set(wx, y - 1 - dy, wz));
                             if (!check.isAir() && check.getFluidState().isEmpty()) { floorY = y - 1 - dy; break; }
                         }
                         if (floorY >= world.getBottomY() + 2) {
-                            // 从 floorY+1 填到 y-1（第一根桩用与上面协调的材料，其它用泥土/石头地基）
                             for (int fillY = y - 1; fillY > floorY; fillY--) {
                                 BlockPos fp = new BlockPos(wx, fillY, wz);
                                 BlockState curAt = world.getBlockState(fp);

@@ -75,7 +75,7 @@ public class GeoWorldSettingsScreen extends Screen {
             sLat   = addDrawableChild(makeSlider(col1X + 12, cardTop + 62, sW, "出生纬度", p.spawnLatDeg, -45.0, 45.0, v -> { p.spawnLatDeg = round1(v); previewDirty = true; }));
             sYear  = addDrawableChild(makeSlider(col1X + 12, cardTop + 96, sW, "一年游戏天数", p.yearDays, 48.0, 192.0, v -> { p.yearDays = Math.round(v); previewDirty = true; }));
             sObliq = addDrawableChild(makeSlider(col1X + 12, cardTop + 130, sW, "黄赤交角 ε", p.obliquityDeg, 0.0, 40.0, v -> { p.obliquityDeg = round2(v); previewDirty = true; }));
-            sPlate = addDrawableChild(makeSlider(col1X + 12, cardTop + 164, sW, "山系强度", p.plateStrength, 0.4, 1.8, v -> { p.plateStrength = round2(v); previewDirty = true; }));
+            sPlate = addDrawableChild(makeSlider(col1X + 12, cardTop + 164, sW, "山系强度", p.plateStrength, 0.8, 2.5, v -> { p.plateStrength = round2(v); previewDirty = true; }));
 
             worldSeedInput = new TextFieldWidget(textRenderer, col1X + 12, cardTop + 204, sW, 20, Text.literal("世界种子"));
             worldSeedInput.setMaxLength(32);
@@ -95,11 +95,7 @@ public class GeoWorldSettingsScreen extends Screen {
                 b.setMessage(oreLabel());
             }));
             btnHeight = addDrawableChild(AnimButton.of(col2X + 12, cardTop + 92, bW, 24, heightLabel(), b -> {
-                int[] tops = {448, 512, 576, 640};
-                int idx = 0;
-                for (int i = 0; i < tops.length; i++) if (Math.abs(tops[i] - p.worldHeightTop) < 2) idx = i;
-                p.worldHeightTop = tops[(idx + 1) % tops.length];
-                b.setMessage(heightLabel());
+                dev.geow.GeographicWorld.LOGGER.info("[GeographicWorld] 高度上限固定为 Y=640 以保持地形连续"); b.setMessage(heightLabel());
             }));
             btnAnim = addDrawableChild(AnimButton.of(col2X + 12, cardTop + 124, bW, 24, animLabel(), b -> {
                 GeoConfig.get().uiAnimationsEnabled = !GeoConfig.get().uiAnimationsEnabled;
@@ -130,7 +126,7 @@ public class GeoWorldSettingsScreen extends Screen {
             sLat   = addDrawableChild(makeSlider(lx, 72, sW, "出生纬度", p.spawnLatDeg, -45.0, 45.0, v -> { p.spawnLatDeg = round1(v); previewDirty = true; }));
             sYear  = addDrawableChild(makeSlider(lx, 98, sW, "一年天数", p.yearDays, 48.0, 192.0, v -> { p.yearDays = Math.round(v); previewDirty = true; }));
             sObliq = addDrawableChild(makeSlider(lx, 124, sW, "黄赤交角ε", p.obliquityDeg, 0.0, 40.0, v -> { p.obliquityDeg = round2(v); previewDirty = true; }));
-            sPlate = addDrawableChild(makeSlider(lx, 150, sW, "山系强度", p.plateStrength, 0.4, 1.8, v -> { p.plateStrength = round2(v); previewDirty = true; }));
+            sPlate = addDrawableChild(makeSlider(lx, 150, sW, "山系强度", p.plateStrength, 0.8, 2.5, v -> { p.plateStrength = round2(v); previewDirty = true; }));
 
             worldSeedInput = new TextFieldWidget(textRenderer, lx, 176, sW, 20, Text.literal("世界种子"));
             worldSeedInput.setMaxLength(32);
@@ -143,7 +139,7 @@ public class GeoWorldSettingsScreen extends Screen {
             btnPhys = addDrawableChild(AnimButton.of(rx, 46, 178, 21, physLabel(), b -> { p.physicalWindEnabled = !p.physicalWindEnabled; b.setMessage(physLabel()); }));
             btnOre = addDrawableChild(AnimButton.of(rx, 71, 178, 21, oreLabel(), b -> { p.oreGeoEnabled = !p.oreGeoEnabled; b.setMessage(oreLabel()); }));
             btnHeight = addDrawableChild(AnimButton.of(rx, 96, 178, 21, heightLabel(), b -> {
-                p.worldHeightTop = (p.worldHeightTop == 448) ? 512 : (p.worldHeightTop == 512 ? 576 : (p.worldHeightTop == 576 ? 640 : 448));
+                b.setMessage(heightLabel());
                 b.setMessage(heightLabel());
             }));
             btnAnim = addDrawableChild(AnimButton.of(rx, 121, 178, 21, animLabel(), b -> {
@@ -201,7 +197,7 @@ public class GeoWorldSettingsScreen extends Screen {
         setSliderNorm(sLat, p.spawnLatDeg, -45.0, 45.0, "出生纬度");
         setSliderNorm(sYear, p.yearDays, 48.0, 192.0, "一年游戏天数");
         setSliderNorm(sObliq, p.obliquityDeg, 0.0, 40.0, "黄赤交角 ε");
-        setSliderNorm(sPlate, p.plateStrength, 0.4, 1.8, "山系强度");
+        setSliderNorm(sPlate, p.plateStrength, 0.8, 2.5, "山系强度");
         btnPhys.setMessage(physLabel());
         btnOre.setMessage(oreLabel());
         btnHeight.setMessage(heightLabel());
@@ -227,7 +223,7 @@ public class GeoWorldSettingsScreen extends Screen {
 
     private Text physLabel() { return Text.literal("物理风场: " + (p.physicalWindEnabled ? "开 (科氏力)" : "关 (经验带)")); }
     private Text oreLabel() { return Text.literal("矿物地理富集: " + (p.oreGeoEnabled ? "开" : "关")); }
-    private Text heightLabel() { return Text.literal("高度上限档位: Y=" + p.worldHeightTop); }
+    private Text heightLabel() { return Text.literal("维度高度上限: Y=640（高山世界）"); }
     private Text animLabel() { return Text.literal("界面动画: " + (GeoConfig.get().uiAnimationsEnabled ? "开" : "关")); }
 
     private SliderWidget makeSlider(int x, int y, int w, String label, double val, double min, double max, java.util.function.Consumer<Double> setter) {
@@ -254,6 +250,8 @@ public class GeoWorldSettingsScreen extends Screen {
             GeoConfig cfg = GeoConfig.get();
             cfg.cycleL = p.cycleL; cfg.spawnLatDeg = p.spawnLatDeg; cfg.yearDays = p.yearDays;
             cfg.obliquityDeg = p.obliquityDeg; cfg.worldHeightTop = p.worldHeightTop;
+            cfg.plateStrength = p.plateStrength;
+            p.landFraction = p.landFraction;
             cfg.physicalWindEnabled = p.physicalWindEnabled; cfg.oreGeoEnabled = p.oreGeoEnabled;
             cfg.save();
         }

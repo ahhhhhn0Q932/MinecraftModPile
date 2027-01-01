@@ -10,6 +10,10 @@ public final class GeoClientState {
     private GeoClientState() {}
 
     private static GeoWorldParams active = null;
+    private static volatile boolean geoGeneratorConfirmed = false;
+
+    public static boolean isGeoGeneratorConfirmed() { return geoGeneratorConfirmed; }
+    public static void markGeoGeneratorConfirmed(boolean v) { geoGeneratorConfirmed = v; }
 
     /** 开档界面正在编辑的参数（全局默认一份，开档时写入存档） */
     public static GeoWorldParams editingForNewWorld = GeoWorldParams.fromGlobalConfig();
@@ -27,7 +31,12 @@ public final class GeoClientState {
             var nbt = buf.readNbt();
             if (nbt == null) return;
             GeoWorldParams p = GeoWorldParams.readNbt(nbt);
-            client.execute(() -> active = p);
+            dev.geow.world.GeoWorldContext.bindServerOverworld(null, p);
+            client.execute(() -> {
+                active = p;
+                // 同步包带上服务端世界种子，确保多人客户端天气与气候场种子与服务端一致
+                dev.geow.world.GeoWorldContext.updateSyncedSeed(p.worldSeed, p);
+            });
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> active = null);
     }

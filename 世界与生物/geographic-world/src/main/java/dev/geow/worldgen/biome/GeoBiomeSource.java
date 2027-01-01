@@ -78,6 +78,7 @@ public class GeoBiomeSource extends BiomeSource {
     }
     public double effectiveCycleL() { return overrideCycleL != null ? overrideCycleL : cycleL; }
     public double effectiveSpawnLat() { return overrideSpawnLat != null ? overrideSpawnLat : spawnLatDeg; }
+    public static void clearCache() { COL_CACHE.clear(); }
 
     @Override
     protected Codec<? extends BiomeSource> getCodec() { return CODEC; }
@@ -93,13 +94,16 @@ public class GeoBiomeSource extends BiomeSource {
         CachedCol c = COL_CACHE.get(key);
         if (c != null) { c.stamp = STAMP.incrementAndGet(); return c; }
 
-        long seed = GeoSeedHolder.getSeed();
+        long seed = dev.geow.world.GeoWorldContext.seed();
+        if (seed == Long.MIN_VALUE) seed = GeoSeedHolder.getSeed();
+        double yearDays = dev.geow.world.GeoWorldContext.params().yearDays;
+        double obliq = dev.geow.world.GeoWorldContext.params().obliquityDeg;
         CachedCol fresh = new CachedCol(key);
         // 列群系以春夏季代表季（doy=18）做稳定分类，避免季节切换导致区块群系跳变；雨型用全年春秋均值已内置
         double doy = 18.0;
         for (int i = 0; i < 16; i++) {
             int bx = (chunkX << 4) + ((i & 3) << 2), bz = (chunkZ << 4) + ((i >> 2) << 2);
-            String k = GeographyField.sample(bx, bz, seed, cl, sl, 96, 23.44, doy).biomeKey();
+            String k = GeographyField.sample(bx, bz, seed, cl, sl, yearDays, obliq, doy).biomeKey();
             fresh.biomeIds[i] = indexOfKey(k);
         }
         if (COL_CACHE.size() > CACHE_CAP) {
@@ -144,12 +148,18 @@ public class GeoBiomeSource extends BiomeSource {
 
     @Override
     public Set<RegistryEntry<Biome>> getBiomesInArea(int x, int y, int z, int radius, MultiNoiseUtil.MultiNoiseSampler noise) {
-        // getBiomesInArea 收方块坐标（原版默认实现即由此调 BiomeCoords.fromBlock 后调 getBiome(qx..)）
+        // 与原版一致：入参为方块坐标（原版内部 BiomeCoords.fromBlock(x±radius) 后逐 quart 调 getBiome），逐 quart 全扫不漏小群系
+        int minQX = BiomeCoords.fromBlock(x - radius), maxQX = BiomeCoords.fromBlock(x + radius);
+        int minQY = BiomeCoords.fromBlock(y - radius), maxQY = BiomeCoords.fromBlock(y + radius);
+        int minQZ = BiomeCoords.fromBlock(z - radius), maxQZ = BiomeCoords.fromBlock(z + radius);
         Set<RegistryEntry<Biome>> s = new HashSet<>();
-        int step = Math.max(4, radius / 4);
-        for (int dx = -radius; dx <= radius; dx += step)
-            for (int dz = -radius; dz <= radius; dz += step)
-                s.add(getBiome(BiomeCoords.fromBlock(x + dx), BiomeCoords.fromBlock(y), BiomeCoords.fromBlock(z + dz), noise));
+        int stepY = Math.max(1, (maxQY - minQY) / 8); // 垂直方向分层（地表群系不随 y 变，深部层单独抽样）
+        for (int qx = minQX; qx <= maxQX; qx++)
+            for (int qz = minQZ; qz <= maxQZ; qz++) {
+                s.add(getBiome(qx, minQY, qz, noise));
+                s.add(getBiome(qx, maxQY, qz, noise));
+                for (int qy = minQY; qy <= maxQY; qy += stepY) s.add(getBiome(qx, qy, qz, noise));
+            }
         if (s.isEmpty()) s.add(getBiome(BiomeCoords.fromBlock(x), BiomeCoords.fromBlock(y), BiomeCoords.fromBlock(z), noise));
         return s;
     }
@@ -171,32 +181,40 @@ public class GeoBiomeSource extends BiomeSource {
     public com.mojang.datafixers.util.Pair<BlockPos, RegistryEntry<Biome>> locateBiome(int x, int y, int z,
             int radius, Predicate<RegistryEntry<Biome>> predicate, net.minecraft.util.math.random.Random random,
             MultiNoiseUtil.MultiNoiseSampler noise) {
-        // 入参 x, y, z 为方块坐标，radius 为方块半径；内部用方块坐标搜索，转 quart 调 getBiome 后返回方块 BlockPos
-        long deadline = System.nanoTime() + 2_000_000_000L; // 2 秒硬上限
-        int step = Math.max(4, radius / 32);
+        long deadline = System.nanoTime() + 2_000_000_000L;
+        // 原版契约：入参 x,y,z 与 radius 均为方块坐标。以环形步长 4~32 格自适应扫描，找到多个候选取最近
         BlockPos best = null; RegistryEntry<Biome> bestEntry = null;
-        for (int ring = 0; ring <= radius; ring += step) {
-            int n = Math.max(4, ring * 2 / step);
-            for (int i = 0; i < n; i++) {
-                if ((i & 15) == 0 && System.nanoTime() > deadline) {
-                    return best != null ? new com.mojang.datafixers.util.Pair<>(best, bestEntry) : null;
-                }
-                double a = i * (2 * Math.PI / n);
+        int coarse = Math.max(16, radius / 48);
+        for (int ring = 0; ring <= radius; ring += coarse) {
+            int samples = ring == 0 ? 1 : Math.min(512, Math.max(8, (int) (2 * Math.PI * ring / coarse)));
+            for (int i = 0; i < samples; i++) {
+                if ((i & 31) == 0 && System.nanoTime() > deadline) break;
+                double a = i * (2 * Math.PI / samples);
                 int bx = x + (int) Math.round(ring * Math.cos(a)), bz = z + (int) Math.round(ring * Math.sin(a));
                 var b = getBiome(BiomeCoords.fromBlock(bx), BiomeCoords.fromBlock(y), BiomeCoords.fromBlock(bz), noise);
                 if (predicate.test(b)) {
-                    BlockPos p = new BlockPos(bx, y, bz);
-                    if (best == null || p.getSquaredDistance(new BlockPos(x, y, z)) < best.getSquaredDistance(new BlockPos(x, y, z))) {
-                        best = p; bestEntry = b;
+                    // 局部 4 格精扫邻域以找到精确 4 格边缘
+                    for (int dx = -coarse; dx <= coarse; dx += 4) {
+                        for (int dz = -coarse; dz <= coarse; dz += 4) {
+                            int fx = bx + dx, fz = bz + dz;
+                            var fb = getBiome(BiomeCoords.fromBlock(fx), BiomeCoords.fromBlock(y), BiomeCoords.fromBlock(fz), noise);
+                            if (predicate.test(fb)) {
+                                BlockPos fp = new BlockPos(fx, y, fz);
+                                if (best == null || fp.getSquaredDistance(new BlockPos(x, y, z)) < best.getSquaredDistance(new BlockPos(x, y, z))) {
+                                    best = fp; bestEntry = fb;
+                                }
+                            }
+                        }
                     }
                 }
             }
-            if (best != null && ring > step * 2) break;
+            if (best != null && ring >= best.getSquaredDistance(new BlockPos(x, y, z)) * 0.0 + coarse * 4 && best.getSquaredDistance(new BlockPos(x, y, z)) < (ring - coarse) * (ring - coarse)) {
+                return new com.mojang.datafixers.util.Pair<>(best, bestEntry); // 下一环更近处已不可能超越 best
+            }
         }
         return best != null ? new com.mojang.datafixers.util.Pair<>(best, bestEntry) : null;
     }
 
-    /** 地图/HUD 纯函数分类入口（统一走 GeographyField）。 */
     public static String classifyKeyStatic(int bx, int bz, long seed, double cycleL, double spawnLat) {
         return GeographyField.sample(bx, bz, seed, cycleL, spawnLat, 96, 23.44, 18.0).biomeKey();
     }

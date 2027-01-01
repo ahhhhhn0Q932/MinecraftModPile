@@ -70,6 +70,19 @@ class Step4GeographyFieldTest {
                 if (s.summerWet() && !s.winterWet()) mons = true;
             }
         }
-        assertTrue(med && mons, "Step 4 必须同时存在地中海(冬湿夏干)与季风(夏湿冬干)雨型，med=" + med + " mons=" + mons);
+        final boolean fmed = med, fmons = mons;
+        final double fL = L, fsp = sp;
+        assertTrue(med && mons, () -> {
+            StringBuilder diag = new StringBuilder("med=" + fmed + " mons=" + fmons + " samples:");
+            int n = 0;
+            for (int x = -30000; x <= 30000 && n < 8; x += 400) {
+                double z = LatitudeMath.zOfLatitude(32, 1, fL, (fL / (2 * Math.PI)) * Math.asin(fsp / 90));
+                var s = GeographyField.sample(x, z, seed, fL, fsp, 96, 23.44, 18);
+                if (s.waterDepth() > 0) continue;
+                diag.append(String.format(" [x=%d P_s=%.0f P_w=%.0f wet=%s/%s]", x, s.summerPrecipMm(), s.winterPrecipMm(), s.summerWet(), s.winterWet()));
+                n++;
+            }
+            return diag.toString();
+        });
     }
 }

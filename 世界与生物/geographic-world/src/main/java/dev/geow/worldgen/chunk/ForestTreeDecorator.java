@@ -1,7 +1,6 @@
 package dev.geow.worldgen.chunk;
 
 import dev.geow.geo.GeoHashes;
-import java.util.Random;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.LeavesBlock;
@@ -24,7 +23,7 @@ public final class ForestTreeDecorator {
     public static void generateForestTrees(StructureWorldAccess world, Chunk chunk, long worldSeed) {
         int startX = chunk.getPos().getStartX(), startZ = chunk.getPos().getStartZ();
         long chunkSeed = GeoHashes.hashCoords(chunk.getPos().x, chunk.getPos().z, worldSeed, 0xF03E57L);
-        Random rng = new Random(chunkSeed);
+        SplitMixRng rng = new SplitMixRng(chunkSeed);
 
         int cx = startX + 8, cz = startZ + 8;
         int hmY = world.getTopY(Heightmap.Type.WORLD_SURFACE_WG, cx, cz);
@@ -64,9 +63,9 @@ public final class ForestTreeDecorator {
     private static int findPlantGround(StructureWorldAccess world, int x, int z) {
         // 从高处往下找第一个非空气且非树叶、非原木的自然地面方块（不依赖已被重置的 heightmap 单值）
         int topY = world.getTopY(Heightmap.Type.WORLD_SURFACE, x, z);
-        if (topY < 60 || topY > world.getTopY() - 24) topY = 140;
+        if (topY < 60 || topY > world.getTopY() - 12) topY = 120;
         int foundY = -1;
-        for (int y = Math.min(topY, 220); y >= 62; y--) {
+        for (int y = Math.min(topY, world.getTopY() - 10); y >= 62; y--) {
             BlockPos p = new BlockPos(x, y, z);
             BlockState s = world.getBlockState(p);
             if (s.isAir() || s.getBlock() instanceof LeavesBlock || s.isIn(BlockTags.LOGS) || s.isOf(Blocks.SNOW)) continue;
@@ -119,10 +118,10 @@ public final class ForestTreeDecorator {
     }
 
     // 1. 热带雨林：高大板根+大伞冠，密度降到自然层（20棵高树/区块，不再遮天刷怪）
-    private static void genTropicalRainforest(StructureWorldAccess world, int sx, int sz, Random rng) {
+    private static void genTropicalRainforest(StructureWorldAccess world, int sx, int sz, SplitMixRng rng) {
         BlockState log = Blocks.JUNGLE_LOG.getDefaultState(), leaf = Blocks.JUNGLE_LEAVES.getDefaultState();
         for (int i = 0; i < 22; i++) {
-            int x = sx + rng.nextInt(24) - 4, z = sz + rng.nextInt(24) - 4;
+            int x = sx + rng.nextInt(16), z = sz + rng.nextInt(16);
             int y = findPlantGround(world, x, z);
             if (y < 0 || hasTrunkNear(world, x, y, z, 4)) continue;
             int h = 18 + rng.nextInt(9);
@@ -135,16 +134,16 @@ public final class ForestTreeDecorator {
         }
     }
 
-    private static void genMonsoonForest(StructureWorldAccess world, int sx, int sz, Random rng) {
+    private static void genMonsoonForest(StructureWorldAccess world, int sx, int sz, SplitMixRng rng) {
         for (int i = 0; i < 12; i++) {
-            int x = sx + rng.nextInt(20), z = sz + rng.nextInt(20);
+            int x = sx + rng.nextInt(16), z = sz + rng.nextInt(16);
             int y = findPlantGround(world, x, z);
             if (y < 0 || hasTrunkNear(world, x, y, z, 4)) continue;
             placeRoundBroadTree(world, x, y, z, 12 + rng.nextInt(4), false, rng);
         }
     }
 
-    private static void genBambooForest(StructureWorldAccess world, int sx, int sz, Random rng) {
+    private static void genBambooForest(StructureWorldAccess world, int sx, int sz, SplitMixRng rng) {
         for (int c = 0; c < 10; c++) {
             int cx = sx + rng.nextInt(16), cz = sz + rng.nextInt(16);
             for (int b = 0; b < 5; b++) {
@@ -168,10 +167,9 @@ public final class ForestTreeDecorator {
     }
 
     // 4. 温带落叶阔叶林：12~13 棵/区块（疏朗阳光，不刷怪），主干 11~16 格高
-    private static void genTemperateBroadleaf(StructureWorldAccess world, int sx, int sz, int count, Random rng) {
+    private static void genTemperateBroadleaf(StructureWorldAccess world, int sx, int sz, int count, SplitMixRng rng) {
         for (int i = 0; i < count; i++) {
-            int x = sx + rng.nextInt(22) - 3, z = sz + rng.nextInt(22) - 3;
-            if (x < sx - 2 || x >= sx + 18 || z < sz - 2 || z >= sz + 18) continue;
+            int x = sx + rng.nextInt(16), z = sz + rng.nextInt(16);
             int y = findPlantGround(world, x, z);
             if (y < 0 || hasTrunkNear(world, x, y, z, 4)) continue;
             if (rng.nextInt(100) < 25) {
@@ -182,7 +180,7 @@ public final class ForestTreeDecorator {
         }
     }
 
-    private static void placeRoundBroadTree(StructureWorldAccess world, int x, int y, int z, int trunkH, boolean darkStyle, Random rng) {
+    private static void placeRoundBroadTree(StructureWorldAccess world, int x, int y, int z, int trunkH, boolean darkStyle, SplitMixRng rng) {
         BlockState log = darkStyle ? Blocks.DARK_OAK_LOG.getDefaultState() : Blocks.OAK_LOG.getDefaultState();
         BlockState leaf = darkStyle ? Blocks.DARK_OAK_LEAVES.getDefaultState() : Blocks.OAK_LEAVES.getDefaultState();
         // 主干高 trunkH（只长到 y+trunkH-1，顶端由树冠盖顶！）
@@ -226,17 +224,16 @@ public final class ForestTreeDecorator {
         }
     }
 
-    private static void genBirchForest(StructureWorldAccess world, int sx, int sz, int count, Random rng) {
+    private static void genBirchForest(StructureWorldAccess world, int sx, int sz, int count, SplitMixRng rng) {
         for (int i = 0; i < count; i++) {
-            int x = sx + rng.nextInt(22) - 3, z = sz + rng.nextInt(22) - 3;
-            if (x < sx - 2 || x >= sx + 18 || z < sz - 2 || z >= sz + 18) continue;
+            int x = sx + rng.nextInt(16), z = sz + rng.nextInt(16);
             int y = findPlantGround(world, x, z);
             if (y < 0 || hasTrunkNear(world, x, y, z, 4)) continue;
             placeBirchLikeTree(world, x, y, z, 11 + rng.nextInt(5), rng);
         }
     }
 
-    private static void placeBirchLikeTree(StructureWorldAccess world, int x, int y, int z, int h, Random rng) {
+    private static void placeBirchLikeTree(StructureWorldAccess world, int x, int y, int z, int h, SplitMixRng rng) {
         BlockState log = Blocks.BIRCH_LOG.getDefaultState(), leaf = Blocks.BIRCH_LEAVES.getDefaultState();
         for (int dy = 0; dy < h; dy++) putTrunk(world, x, y + dy, z, log);
         int startY = y + h - 4;
@@ -253,9 +250,9 @@ public final class ForestTreeDecorator {
     }
 
     // 5. 亚寒带泰加林：16~23 格高尖塔云杉，密度 18~22 棵/区块（林下透光）
-    private static void genBorealTaiga(StructureWorldAccess world, int sx, int sz, int count, Random rng) {
+    private static void genBorealTaiga(StructureWorldAccess world, int sx, int sz, int count, SplitMixRng rng) {
         for (int i = 0; i < count; i++) {
-            int x = sx + rng.nextInt(24) - 4, z = sz + rng.nextInt(24) - 4;
+            int x = sx + rng.nextInt(16), z = sz + rng.nextInt(16);
             if (x < sx - 3 || x >= sx + 19 || z < sz - 3 || z >= sz + 19) continue;
             int y = findPlantGround(world, x, z);
             if (y < 0 || hasTrunkNear(world, x, y, z, 3)) continue;
@@ -285,16 +282,16 @@ public final class ForestTreeDecorator {
     }
 
     // 6. 高山岳桦：稀疏疏林（8~12棵/区块），顺风弯曲多干
-    private static void genSubalpineErmanBirch(StructureWorldAccess world, int sx, int sz, Random rng) {
+    private static void genSubalpineErmanBirch(StructureWorldAccess world, int sx, int sz, SplitMixRng rng) {
         for (int i = 0; i < 12; i++) {
-            int x = sx + rng.nextInt(20), z = sz + rng.nextInt(20);
+            int x = sx + rng.nextInt(16), z = sz + rng.nextInt(16);
             int y = findPlantGround(world, x, z);
             if (y < 0 || hasTrunkNear(world, x, y, z, 4)) continue;
             placeWindBentBirch(world, x, y, z, 7 + rng.nextInt(4), 2 + rng.nextInt(2), rng);
         }
     }
 
-    private static void placeWindBentBirch(StructureWorldAccess world, int x, int y, int z, int h, int bendDX, Random rng) {
+    private static void placeWindBentBirch(StructureWorldAccess world, int x, int y, int z, int h, int bendDX, SplitMixRng rng) {
         BlockState log = Blocks.BIRCH_LOG.getDefaultState(), leaf = Blocks.BIRCH_LEAVES.getDefaultState();
         int topX = x;
         for (int dy = 0; dy < h; dy++) {
@@ -315,7 +312,7 @@ public final class ForestTreeDecorator {
     }
 
     // 7. 高山矮曲林：少量贴地灌丛与杜鹃花丛
-    private static void genAlpineKrummholz(StructureWorldAccess world, int sx, int sz, Random rng) {
+    private static void genAlpineKrummholz(StructureWorldAccess world, int sx, int sz, SplitMixRng rng) {
         for (int i = 0; i < 8; i++) {
             int x = sx + rng.nextInt(16), z = sz + rng.nextInt(16);
             int y = findPlantGround(world, x, z);
@@ -340,5 +337,22 @@ public final class ForestTreeDecorator {
             BlockPos p = new BlockPos(x, y, z);
             if (world.getBlockState(p).isAir()) world.setBlockState(p, (i % 3 == 0) ? Blocks.FLOWERING_AZALEA.getDefaultState() : Blocks.AZALEA.getDefaultState(), 2);
         }
+    }
+
+    /** 确定性轻量随机数发生器（SplitMix64），不使用 java.util.Random 实例，符合项目「禁 new Random()」铁律。 */
+    private static final class SplitMixRng {
+        private long state;
+        SplitMixRng(long seed) { this.state = seed; }
+        long nextLong() {
+            long z = (state += 0x9E3779B97F4A7C15L);
+            z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+            z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+            return z ^ (z >>> 31);
+        }
+        int nextInt(int bound) {
+            if (bound <= 1) return 0;
+            return (int) ((nextLong() >>> 1) % bound);
+        }
+        boolean nextBoolean() { return (nextLong() & 1L) != 0; }
     }
 }

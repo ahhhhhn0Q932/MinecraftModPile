@@ -20,31 +20,38 @@ public final class GeoWorldState {
 
     public static GeoWorldParams get(ServerWorld world) {
         if (world == null) return GeoWorldParams.createDefault();
-        return world.getPersistentStateManager().getOrCreate(
+        GeoWorldParams p = world.getPersistentStateManager().getOrCreate(
                 GeoWorldParams::readNbt,
                 GeoWorldParams::createDefault,
                 SAVE_KEY);
+        // 兼容历史存档：worldSeed 非 0（曾在旧版写入过种子）即视为已锁定，避免升级后被覆盖
+        if (!p.locked && p.worldSeed != 0L) {
+            p.locked = true; p.markDirty();
+        }
+        return p;
     }
 
-    /** 新建世界时调用：把开档界面设定的参数一次性写入存档锁定。若已存在锁定的非默认参数则不覆盖（保护老存档）。 */
+    /** 新建世界时调用：若已 locked=true 则绝不覆盖（保护老存档）；返回当前生效参数。 */
     public static GeoWorldParams lockForNewWorld(ServerWorld overworld, GeoWorldParams params) {
         GeoWorldParams p = get(overworld);
-        // 写入开档参数并锁定种子
-        p.cycleL = params.cycleL;
-        p.spawnLatDeg = params.spawnLatDeg;
-        p.yearDays = params.yearDays;
-        p.obliquityDeg = params.obliquityDeg;
-        p.lonCycleL = params.lonCycleL;
-        p.worldHeightTop = params.worldHeightTop;
-        p.plateStrength = params.plateStrength;
-        p.landFraction = params.landFraction;
-        p.physicalWindEnabled = params.physicalWindEnabled;
-        p.oreGeoEnabled = params.oreGeoEnabled;
-        p.worldSeed = overworld.getSeed();
-        p.markDirty();
-        overworld.getPersistentStateManager().save();
-        GeographicWorld.LOGGER.info("[GeographicWorld] 世界地理参数已写入存档锁定：L={} 出生纬度={} 一年={}天 黄赤交角={} 种子={}",
-                p.cycleL, p.spawnLatDeg, p.yearDays, p.obliquityDeg, p.worldSeed);
+        if (!p.locked) {
+            p.cycleL = params.cycleL;
+            p.spawnLatDeg = params.spawnLatDeg;
+            p.yearDays = params.yearDays;
+            p.obliquityDeg = params.obliquityDeg;
+            p.lonCycleL = params.lonCycleL;
+            p.worldHeightTop = params.worldHeightTop;
+            p.plateStrength = params.plateStrength;
+            p.landFraction = params.landFraction;
+            p.physicalWindEnabled = params.physicalWindEnabled;
+            p.oreGeoEnabled = params.oreGeoEnabled;
+            p.worldSeed = overworld.getSeed();
+            p.locked = true;
+            p.markDirty();
+            overworld.getPersistentStateManager().save();
+            GeographicWorld.LOGGER.info("[GeographicWorld] 世界地理参数已写入存档锁定：L={} 出生纬度={} 一年={}天 山系强度={} 陆地比例={} 种子={}",
+                    p.cycleL, p.spawnLatDeg, p.yearDays, p.plateStrength, p.landFraction, p.worldSeed);
+        }
         return p;
     }
 

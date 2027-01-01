@@ -18,11 +18,15 @@ public final class SurfaceHoleSealer {
     private SurfaceHoleSealer() {}
 
     public static void sealUnnaturalPits(StructureWorldAccess world, Chunk chunk, long seed, int seaLevel) {
+        sealUnnaturalPits(world, chunk, seed, seaLevel, null);
+    }
+
+    public static void sealUnnaturalPits(StructureWorldAccess world, Chunk chunk, long seed, int seaLevel, int[] exactHeights) {
         int startX = chunk.getPos().getStartX(), startZ = chunk.getPos().getStartZ();
         int[][] colTop = new int[16][16];
         for (int z = 0; z < 16; z++) {
             for (int x = 0; x < 16; x++) {
-                colTop[z][x] = topSolidY(world, startX + x, startZ + z, chunk.getBottomY());
+                colTop[z][x] = exactHeights != null ? exactHeights[z * 16 + x] : topSolidY(world, startX + x, startZ + z, chunk.getBottomY());
             }
         }
 
