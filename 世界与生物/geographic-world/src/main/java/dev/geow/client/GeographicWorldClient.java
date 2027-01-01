@@ -121,6 +121,14 @@ public class GeographicWorldClient implements ClientModInitializer {
                                         ctx.getSource().sendFeedback(Text.literal(ok ? "[GeographicWorld] 已在 Xaero 地图标记：「" + name + "」" : "[GeographicWorld] 未检测到 Xaero 小地图或地图未就绪，安装后可正常使用。"));
                                         return ok ? 1 : 0;
                                     })))
+                    .then(ClientCommandManager.literal("map")
+                            .then(ClientCommandManager.argument("half", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1000, 60000))
+                                    .executes(ctx -> { ctx.getSource().sendFeedback(Text.literal("[GeographicWorld] 已转发服务端生成地图...")); return 1; })))
+                    .then(ClientCommandManager.literal("biome").executes(ctx -> { ctx.getSource().sendFeedback(Text.literal("[GeographicWorld] 采样中...")); return 1; }))
+                    .then(ClientCommandManager.literal("peak").executes(ctx -> { ctx.getSource().sendFeedback(Text.literal("[GeographicWorld] 传送中...")); return 1; }))
+                    .then(ClientCommandManager.literal("tp")
+                            .then(ClientCommandManager.argument("lat", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(-90, 90))
+                                    .executes(ctx -> { ctx.getSource().sendFeedback(Text.literal("[GeographicWorld] 传送中...")); return 1; })))
                     .then(ClientCommandManager.literal("latlines").executes(ctx -> {
                         var p = GeoClientState.get();
                         double x = MinecraftClient.getInstance().player != null ? MinecraftClient.getInstance().player.getX() : 0;

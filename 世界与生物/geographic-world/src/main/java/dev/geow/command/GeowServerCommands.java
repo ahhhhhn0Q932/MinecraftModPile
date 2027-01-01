@@ -72,6 +72,54 @@ public final class GeowServerCommands {
                         src.sendFeedback(() -> Text.literal(String.format("[GeographicWorld] 已传送至附近最高峰顶：(%d, %d) 海拔 Y≈%d（真实等效 %.0f 米），纬度 %.1f°", fx, fz, (int) finalBestH, (finalBestH - 64) * 16, lat)), false);
                         return 1;
                     }))
+                    .then(CommandManager.literal("map")
+                            .then(CommandManager.argument("half", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1000, 60000))
+                                    .executes(ctx -> {
+                                        var src = ctx.getSource();
+                                        var ent = src.getEntity();
+                                        var world = src.getWorld();
+                                        int cx = ent != null ? (int) ent.getX() : 0;
+                                        int cz = ent != null ? (int) ent.getZ() : 0;
+                                        int half = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "half");
+                                        GeoWorldParams p = GeoWorldState.get(world);
+                                        long seed = world.getSeed();
+                                        src.sendFeedback(() -> Text.literal("[GeographicWorld] 正在解析计算 ±" + half + " 格地形图（不加载区块）..."), false);
+                                        Thread t = new Thread(() -> {
+                                            try {
+                                                java.io.File dir = new java.io.File("/sdcard/Download/DSH-Go");
+                                                dir.mkdirs();
+                                                java.io.File out = new java.io.File(dir, "geow-map-" + seed + "-pm" + half + ".png");
+                                                dev.geow.map.GeoTerrainMapRenderer.render(out, cx, cz, half, 1024, seed, p.cycleL, p.spawnLatDeg);
+                                                src.getServer().execute(() -> src.sendFeedback(() -> Text.literal("[GeographicWorld] 地形图已生成: " + out.getAbsolutePath() + "（白十字=你，红三角=最高峰，白线=纬线）"), false));
+                                            } catch (Throwable e) {
+                                                src.getServer().execute(() -> src.sendFeedback(() -> Text.literal("[GeographicWorld] 地图生成失败: " + e), false));
+                                            }
+                                        }, "GeowMap");
+                                        t.setDaemon(true);
+                                        t.start();
+                                        return 1;
+                                    })))
+                    .then(CommandManager.literal("biome").executes(ctx -> {
+                        var src = ctx.getSource();
+                        var ent = src.getEntity();
+                        var world = src.getWorld();
+                        int cx = ent != null ? (int) ent.getX() : 0;
+                        int cz = ent != null ? (int) ent.getZ() : 0;
+                        GeoWorldParams p = GeoWorldState.get(world);
+                        long seed = world.getSeed();
+                        java.util.Map<String, Integer> hist = new java.util.TreeMap<>();
+                        for (int dx = -1000; dx <= 1000; dx += 100)
+                            for (int dz = -1000; dz <= 1000; dz += 100) {
+                                String k = dev.geow.worldgen.biome.GeoBiomeSource.classifyKeyStatic(cx + dx, cz + dz, seed, p.cycleL, p.spawnLatDeg);
+                                hist.merge(k, 1, Integer::sum);
+                            }
+                        StringBuilder sb = new StringBuilder("[GeographicWorld] 周围±1000格群系采样: ");
+                        hist.entrySet().stream().sorted((a, b) -> b.getValue() - a.getValue())
+                                .forEach(e -> sb.append(e.getKey()).append("×").append(e.getValue()).append(" "));
+                        String msg = sb.toString();
+                        src.sendFeedback(() -> Text.literal(msg), false);
+                        return 1;
+                    }))
                     .then(CommandManager.literal("tp")
                             .then(CommandManager.argument("latitude", DoubleArgumentType.doubleArg(-89.5, 89.5))
                                     .executes(ctx -> teleport(ctx.getSource(), DoubleArgumentType.getDouble(ctx, "latitude"), 1))

@@ -93,13 +93,13 @@ public class GeoBiomeSource extends BiomeSource {
     private RegistryEntry<Biome> computeSurfaceBiome(Registry<Biome> biomeReg, int bx, int bz, double doy) {
         long seed = activeWorldSeed;
         double lat = LatitudeMath.latitudeDeg(bz, effectiveCycleL(), zOffset());
-        double h = dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx, bz, seed, -64.0, 310.0, 0.45);
+        double h = dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx, bz, seed, -64.0, 636.0, 0.45);
         double waterDepth = Math.max(0.0, 64.0 - h);
         double relAlt = Math.max(0.0, h - 64.0);
 
         // 坡度：相邻列高度差近似
-        double hx = dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx + 8, bz, seed, -64.0, 310.0, 0.45);
-        double hz = dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx, bz + 8, seed, -64.0, 310.0, 0.45);
+        double hx = dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx + 8, bz, seed, -64.0, 636.0, 0.45);
+        double hz = dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx, bz + 8, seed, -64.0, 636.0, 0.45);
         double slope = Math.max(Math.abs(hx - h), Math.abs(hz - h)) / 8.0;
 
         // 简单海陆度/降水趋势 + 局地风场风向与地貌雨影
@@ -108,10 +108,10 @@ public class GeoBiomeSource extends BiomeSource {
         // 迎风坡抬升用「逆风 300 格方向平均高程 vs 本地高程」的宽尺度差（避免被孤立尖峰误伤为雨影）
         double[] wind = new double[2];
         // 计算更平滑的局地地形梯度供绕流使用（取 32 格跨度）
-        double gradX = (dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx + 32, bz, seed, -64.0, 310.0, 0.45)
-                      - dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx - 32, bz, seed, -64.0, 310.0, 0.45)) / 64.0 * GeoConstants.METERS_PER_BLOCK;
-        double gradZ = (dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx, bz + 32, seed, -64.0, 310.0, 0.45)
-                      - dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx, bz - 32, seed, -64.0, 310.0, 0.45)) / 64.0 * GeoConstants.METERS_PER_BLOCK;
+        double gradX = (dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx + 32, bz, seed, -64.0, 636.0, 0.45)
+                      - dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx - 32, bz, seed, -64.0, 636.0, 0.45)) / 64.0 * GeoConstants.METERS_PER_BLOCK;
+        double gradZ = (dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx, bz + 32, seed, -64.0, 636.0, 0.45)
+                      - dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx, bz - 32, seed, -64.0, 636.0, 0.45)) / 64.0 * GeoConstants.METERS_PER_BLOCK;
         wind = WindMath.windVector(lat, doy, physicalWind, gradX, gradZ);
 
         // 回溯 6 个步点计算平均上游地形抬升与海洋水汽比例
@@ -145,10 +145,11 @@ public class GeoBiomeSource extends BiomeSource {
         double shadow = ClimateMath.rainShadowFactor(upwindMeters, localMeters);
         double moistFactor = 0.55 + 1.05 * fetchSeaRatio; // 风海程占比从 0 到 1 给 0.55~1.6 倍降水
         double anomalyNoise = 1.0 + 0.65 * dev.geow.geo.GeoHashes.fbm2(bx / 2600.0, bz / 2600.0, seed + 913L, 2);
+        anomalyNoise *= 0.78 + 0.5 * (0.5 + 0.5 * dev.geow.geo.GeoHashes.fbm2(bx / 1400.0, bz / 1400.0, seed + 77L, 2));
         double precip = baseMm * shadow * moistFactor * anomalyNoise;
         if (Math.abs(lat) >= 5.0 && Math.abs(lat) <= 32.0 && fetchSeaRatio > 0.25) { precip = Math.max(precip, 620.0 + 1150.0 * fetchSeaRatio); }
 
-        double soilMoisture = Math.min(1.0, Math.max(0.05, precip / 1700.0));
+        double soilMoisture = Math.min(0.60, Math.max(0.05, precip / 1700.0));
         boolean isMangrove = Math.abs(lat) >= 5 && Math.abs(lat) <= 24 && precip > 600;
         // 孤立的纯小型岛屿（周围全是大海）
         boolean remoteIsland = waterDepth <= 0 && Math.abs(bx) > 1500 && h < 73.0 && relAlt < 9.0
@@ -166,7 +167,7 @@ public class GeoBiomeSource extends BiomeSource {
     }
 
     private static double dxSlope(double h, int bx, int bz, long seed) {
-        return (dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx + 24, bz, seed, -64.0, 310.0, 0.45) - h) / 24.0;
+        return (dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx + 24, bz, seed, -64.0, 636.0, 0.45) - h) / 24.0;
     }
 
     /** 回溯逆风路径 6 步：返回 [海面供给比例 0~1, 逆风平均地形高程（格）] */
@@ -178,7 +179,7 @@ public class GeoBiomeSource extends BiomeSource {
         for (int k = 1; k <= n; k++) {
             int sx = bx + (int) Math.round(ux * k * 350);
             int sz = bz + (int) Math.round(uz * k * 350);
-            double h = dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(sx, sz, seed, -64.0, 310.0, 0.45);
+            double h = dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(sx, sz, seed, -64.0, 636.0, 0.45);
             double aboveSea = Math.max(0.0, h - 64.0);
             double w = n - k + 1;
             sumElev += aboveSea * w;
@@ -193,6 +194,35 @@ public class GeoBiomeSource extends BiomeSource {
 
     private static double p_doySummer() { return 24.0; }
     private static double p_doyWinter() { return 72.0; }
+
+    /** 供 /geo map 与 /geo biome 使用的纯分类接口（返回原版群系 key 字符串，不依赖注册表）。 */
+    private GeoBiomeSource(double cycleL, double spawnLat) {
+        this.delegate = null; this.cycleL = cycleL; this.spawnLatDeg = spawnLat; this.physicalWind = true;
+    }
+
+    public static String classifyKeyStatic(int bx, int bz, long seed, double cycleL, double spawnLat) {
+        return new GeoBiomeSource(cycleL, spawnLat).classifyKeyOnly(bx, bz, seed);
+    }
+
+    private String classifyKeyOnly(int bx, int bz, long seed) {
+        double lat = LatitudeMath.latitudeDeg(bz, cycleL, (cycleL / (2 * Math.PI)) * Math.asin(Math.max(-1, Math.min(1, spawnLatDeg / 90))));
+        double h = dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx, bz, seed, -64, 636, 0.45);
+        double waterDepth = Math.max(0, 64 - h), relAlt = Math.max(0, h - 64);
+        double hx = dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx + 8, bz, seed, -64, 636, 0.45);
+        double hz = dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx, bz + 8, seed, -64, 636, 0.45);
+        double slope = Math.max(Math.abs(hx - h), Math.abs(hz - h)) / 8;
+        double localMeters = relAlt * 16;
+        double tMean = (ClimateMath.temperatureC(lat, 24, 0.25, localMeters, 0) + ClimateMath.temperatureC(lat, 72, 0.25, localMeters, 0)) / 2;
+        double tNow = ClimateMath.temperatureC(lat, 18, 0.25, localMeters, 0);
+        double shift = ClimateMath.beltShiftDeg(0);
+        double rel = Math.abs(lat - shift);
+        double dSub = Math.min(Math.abs(lat - (26 + shift)), Math.abs(lat - (-26 + shift)));
+        double baseMm = rel < 8.5 ? 1900 : dSub < 4.2 ? 160 : dSub < 6.5 ? 360 : rel < 20 ? 680 : Math.abs(rel - 50) < 12 ? 960 : 360;
+        double anomaly = (1 + 0.65 * GeoHashes.fbm2(bx / 2600.0, bz / 2600.0, seed + 913L, 2)) * (0.78 + 0.5 * (0.5 + 0.5 * GeoHashes.fbm2(bx / 1400.0, bz / 1400.0, seed + 77L, 2)));
+        double precip = baseMm * anomaly;
+        double soil = Math.min(0.6, Math.max(0.05, precip / 1700));
+        return BiomeClassifier50.classifyBiome(waterDepth, 0, relAlt, slope, tNow, tMean, precip, soil, false, false, Math.abs(lat) > 58 && Math.abs(lat) < 70 && precip < 260);
+    }
 
     private static volatile Registry<Biome> globalBiomeRegistry = null;
     public static void bindGlobalRegistry(Registry<Biome> reg) { globalBiomeRegistry = reg; }
