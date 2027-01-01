@@ -12,9 +12,9 @@
           "cycle_l": 240000.0,
           "spawn_lat": 40.0
         },
-        "settings": "minecraft:overworld"
+        "settings": "geographic_world:geographic_overworld"
       },
-      "type": "minecraft:overworld"
+      "type": "geographic_world:geographic_overworld"
     },
     "minecraft:the_nether": {
       "generator": {

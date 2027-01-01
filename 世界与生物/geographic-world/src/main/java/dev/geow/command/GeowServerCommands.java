@@ -37,6 +37,41 @@ public final class GeowServerCommands {
                                 phi, doy, delta, alt, tBase, (int) p.cycleL, p.spawnLatDeg, (int) p.yearDays, p.obliquityDeg)), false);
                         return 1;
                     }))
+                    .then(CommandManager.literal("peak").executes(ctx -> {
+                        ServerCommandSource src = ctx.getSource();
+                        var ent = src.getEntity();
+                        if (ent == null) return 0;
+                        var world = src.getWorld();
+                        GeoWorldParams p = GeoWorldState.get(world);
+                        long seed = world.getSeed();
+                        int px = (int) ent.getX(), pz = (int) ent.getZ();
+                        double bestH = -1; int bestX = px, bestZ = pz;
+                        // 在周围 16,000 格内寻找最高峰（分两层粗搜 200 格步长）
+                        for (int r = 400; r <= 16000; r += 400) {
+                            for (int a = 0; a < 16; a++) {
+                                double ang = a * Math.PI / 8.0;
+                                int x = px + (int) Math.round(r * Math.cos(ang));
+                                int z = pz + (int) Math.round(r * Math.sin(ang));
+                                double h = dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(x, z, seed, -58, world.getTopY() - 4, 0.45);
+                                if (h > bestH) { bestH = h; bestX = x; bestZ = z; }
+                            }
+                        }
+                        // 在最高点周边±300 精细找峰顶
+                        for (int dx = -300; dx <= 300; dx += 25) {
+                            for (int dz = -300; dz <= 300; dz += 25) {
+                                double h = dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bestX + dx, bestZ + dz, seed, -58, world.getTopY() - 4, 0.45);
+                                if (h > bestH) { bestH = h; bestX += 0; bestZ += 0; int tx = bestX + dx, tz = bestZ + dz; bestX = tx; bestZ = tz; }
+                            }
+                        }
+                        final int fx = bestX, fz = bestZ;
+                        ChunkPosLoader.loadChunkAt(world, fx, fz);
+                        int topY = world.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, fx, fz);
+                        double lat = LatitudeMath.latitudeDeg(fz, p.cycleL, p.zOffset());
+                        ent.requestTeleport(fx + 0.5, topY + 2.0, fz + 0.5);
+                        double finalBestH = bestH;
+                        src.sendFeedback(() -> Text.literal(String.format("[GeographicWorld] 已传送至附近最高峰顶：(%d, %d) 海拔 Y≈%d（真实等效 %.0f 米），纬度 %.1f°", fx, fz, (int) finalBestH, (finalBestH - 64) * 16, lat)), false);
+                        return 1;
+                    }))
                     .then(CommandManager.literal("tp")
                             .then(CommandManager.argument("latitude", DoubleArgumentType.doubleArg(-89.5, 89.5))
                                     .executes(ctx -> teleport(ctx.getSource(), DoubleArgumentType.getDouble(ctx, "latitude"), 1))
@@ -48,6 +83,12 @@ public final class GeowServerCommands {
                                             }))))
             );
         });
+    }
+
+    private static final class ChunkPosLoader {
+        static void loadChunkAt(net.minecraft.server.world.ServerWorld world, int x, int z) {
+            world.getChunkManager().getChunk(x >> 4, z >> 4, net.minecraft.world.chunk.ChunkStatus.FULL, true);
+        }
     }
 
     private static int teleport(ServerCommandSource src, double lat, int branch) {

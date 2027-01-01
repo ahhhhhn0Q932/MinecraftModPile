@@ -39,8 +39,9 @@ public final class BiomeClassifier50 {
             if (isOceanicRemoteIsland) return "mushroom_fields";
             if (isMangroveTropics && soilMoisture01 > 0.5 && altitudeAboveSea < 6.0 && tC > 10.0) return "mangrove_swamp";
             if (soilMoisture01 > 0.72 && altitudeAboveSea < 4.5 && slope < 0.06) return "swamp";
-        if (altitudeAboveSea >= 0.5 && altitudeAboveSea <= 7.0 && slope < 0.18) return tC < 5.0 ? "snowy_beach" : "beach";
-            if (altitudeAboveSea >= 0.0 && altitudeAboveSea <= 20.0 && slope >= 0.55) return "stony_shore";
+        // 沙滩只出现在真正紧贴海平面的窄岸线（海拔<=3格），平缓内陆草地不再被误判成沙滩！
+        if (altitudeAboveSea >= 0.0 && altitudeAboveSea <= 3.0 && slope < 0.25) return tC < 5.0 ? "snowy_beach" : "beach";
+        if (altitudeAboveSea >= 0.0 && altitudeAboveSea <= 12.0 && slope >= 0.55) return "stony_shore";
     
             // C. 高山与冰川带（先看绝对温度带与海拔）
             if (tC < -8.0 && altitudeAboveSea > 260) return slope > 0.5 ? "jagged_peaks" : "frozen_peaks";

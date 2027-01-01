@@ -22,6 +22,7 @@ public final class GeoConfig {
 
     /** Y 顶 448/512/576/640 四档，默认 576 */
     public int worldHeightTop = 576;
+    public double plateStrength = 1.35;
 
     public boolean oreGeoEnabled = false;
     public boolean physicalWindEnabled = true;

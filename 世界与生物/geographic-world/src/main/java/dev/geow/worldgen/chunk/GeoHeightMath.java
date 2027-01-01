@@ -42,17 +42,20 @@ public final class GeoHeightMath {
         double seaY = 64.0;
         double h;
         if (raw < seaRaw) {
-            // 海洋区间：从深海域到陆棚浅海映射到 [-42, seaY - 2]
             double diff = Math.max(0.0, seaRaw - raw);
-            double t = Math.min(1.0, diff / 75.0); // 距离分界线越深值越大
-            // t=0 岸边浅海 h=59；t=1 深海平原 h=-34
-            h = 59.0 - 93.0 * Math.pow(t, 0.7);
+            double t = Math.min(1.0, diff / 75.0);
+            h = 59.0 - 93.0 * Math.pow(t, 0.7); // 海沟/深海盆地下探至 Y≈-34，符合深海设计
         } else {
-            // 陆地区间：从海岸线 66 格平滑上升到平原与山系（raw 高于基准后映射到 66~290）
             double excess = raw - seaRaw;
-            double t = 1.0 - Math.exp(-excess / 55.0); // 指数饱和避免突兀断崖
-            h = 66.0 + 224.0 * t;
+            // 山系强度缩放（默认 1.35 雄伟档）
+            double strength = dev.geow.GeoConfig.get().plateStrength > 0 ? dev.geow.GeoConfig.get().plateStrength : 1.35;
+            // 当维度上限放宽到 Y=640 时，把多余垂直空间留给造山带：
+            double headroom = Math.max(0.0, (maxY - 240.0)); // 320 高度域时为 ~78，640 高度域时为 ~398
+            double span = 150.0 + headroom * (0.55 * strength);
+            // 用分段幂指数：低海拔平缓、高山陡升形成连续大雪山
+            double t = 1.0 - Math.exp(-excess / 95.0);
+            h = 68.0 + span * Math.pow(t, 1.35);
         }
-        return Math.max(minY + 6, Math.min(maxY, h));
+        return Math.max(minY + 6, Math.min(maxY - 4, h));
     }
 }

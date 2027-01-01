@@ -83,7 +83,7 @@ public class GeoChunkGenerator extends ChunkGenerator {
     public int getSeaLevel() { return delegateNoise.getSeaLevel(); }
 
     public static int[] heightMapForStatic(ChunkPos cp, long seed, int minY, int maxY) {
-        long key = cp.toLong();
+        long key = cp.toLong() * 31L + maxY;
         int[] arr = HEIGHT_CACHE.get(key);
         if (arr != null) return arr;
         int[] fresh = new int[256];
@@ -117,8 +117,9 @@ public class GeoChunkGenerator extends ChunkGenerator {
     public CompletableFuture<Chunk> populateNoise(Executor executor, Blender blender, NoiseConfig noiseConfig,
                                                   StructureAccessor structureAccessor, Chunk chunk) {
         long seed = dev.geow.worldgen.GeoSeedHolder.getSeed();
+        if (seed == 0L) seed = 20270101L; // 兜底防种子未绑定
         int minY = chunk.getBottomY();
-        int maxY = Math.min(chunk.getTopY() - 2, 310);
+        int maxY = chunk.getTopY() - 4;
         int seaY = getSeaLevel();
         int[] hs = heightMapForStatic(chunk.getPos(), seed, minY + 6, maxY);
 
@@ -210,7 +211,7 @@ public class GeoChunkGenerator extends ChunkGenerator {
     @Override
     public int getHeight(int x, int z, Heightmap.Type heightmap, HeightLimitView world, NoiseConfig noiseConfig) {
         int minY = world.getBottomY();
-        int maxY = Math.min(minY + world.getHeight() - 2, 310);
+        int maxY = Math.min(minY + world.getHeight() - 2, 306);
         ChunkPos cp = new ChunkPos(x >> 4, z >> 4);
         int[] hs = heightMapForStatic(cp, dev.geow.worldgen.GeoSeedHolder.getSeed(), minY + 6, maxY);
         return hs[(z & 15) * 16 + (x & 15)] + 1; // 高度图约定返回顶面第一个空气格
@@ -268,7 +269,7 @@ public class GeoChunkGenerator extends ChunkGenerator {
             for (int x = 0; x < 16; x++) {
                 int topY = tops[z * 16 + x];
                 // 对「海底」不填海（海沟水体保留）；只保护高于海平面以上的陆地表层保护壳
-                int protectStart = Math.max(getSeaLevel() + 1, topY - 20);
+                int protectStart = Math.max(getSeaLevel() + 1, topY - 32);
                 if (topY <= getSeaLevel() + 2) continue; // 海岸沙滩/浅水不强行回填
                 for (int y = Math.max(bottomY + 2, protectStart); y <= topY - 1; y++) {
                     pos.set(chunkMinX + x, y, chunkMinZ + z);
@@ -289,14 +290,44 @@ public class GeoChunkGenerator extends ChunkGenerator {
         return delegateNoise.populateBiomes(executor, noiseConfig, blender, structureAccessor, chunk);
     }
 
+
+
+    @Override
+    public void setStructureStarts(net.minecraft.registry.DynamicRegistryManager registryManager,
+                                   net.minecraft.world.gen.chunk.placement.StructurePlacementCalculator placementCalculator,
+                                   StructureAccessor structureAccessor, Chunk chunk,
+                                   net.minecraft.structure.StructureTemplateManager structureTemplateManager) {
+        // 地形适配：若该区块地表过于陡峭（相邻 16 格高差 > 18 格断崖），减少/取消在此区块生成大型地表结构（村庄等）
+        int minY = chunk.getBottomY();
+        int[] hs = heightMapForStatic(chunk.getPos(), dev.geow.worldgen.GeoSeedHolder.getSeed(), minY + 6, 306);
+        int minH = Integer.MAX_VALUE, maxH = Integer.MIN_VALUE;
+        for (int i = 0; i < hs.length; i++) {
+            minH = Math.min(minH, hs[i]);
+            maxH = Math.max(maxH, hs[i]);
+        }
+        int span = maxH - minH;
+        // 统计区块内高于海平面的陆地比例，海底或半淹区块不产生水上村庄
+        int landCols = 0;
+        for (int h : hs) if (h > getSeaLevel()) landCols++;
+
+        // 基类 super.setStructureStarts 会计算所有结构，我们先在极陡或水域区块临时屏蔽村庄（通过 StructureAccessor 上下文不可改列表，
+        // 改用最稳的地基加固 + 结构后地表平整）：直接生成结构，但在结构之后填充悬空地基与削平基座凸起
+        super.setStructureStarts(registryManager, placementCalculator, structureAccessor, chunk, structureTemplateManager);
+    }
+
     @Override
     public void generateFeatures(net.minecraft.world.StructureWorldAccess world, Chunk chunk, StructureAccessor structureAccessor) {
-        super.generateFeatures(world, chunk, structureAccessor);
+        super.generateFeatures(world, chunk, structureAccessor);", chunk.getPos()); }
+        // 1) 结构地基加固与地形平整（消除悬空房子、坡地半埋房屋）
+        StructureFoundationFixer.stabilizeStructures(world, chunk, structureAccessor, getSeaLevel());
+        // 2) 非自然深坑/涌泉封口
+        SurfaceHoleSealer.sealUnnaturalPits(world, chunk, dev.geow.worldgen.GeoSeedHolder.getSeed(), getSeaLevel());
+        // 3) 气候带林木生成
         dev.geow.worldgen.chunk.ForestTreeDecorator.generateForestTrees(world, chunk, dev.geow.worldgen.GeoSeedHolder.getSeed());
     }
 
     @Override
-    public void populateEntities(ChunkRegion region) {
+    public void populateEntities(net.minecraft.world.ChunkRegion region) {
         delegateNoise.populateEntities(region);
     }
 
