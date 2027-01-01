@@ -212,6 +212,7 @@ public final class OreOverlayRenderer {
         float projScale = projection.m11();
         float focalPx = 0.5f * sh * projScale;
         double maxLabelD2 = (double) pointLabelDistance * pointLabelDistance;
+        // view = R * T(-cam) 已含相机平移，传入矩阵的坐标应为「世界坐标」而不是「世界坐标 - cam」
         org.joml.Matrix4f pv = new Matrix4f(projection).mul(view);
         org.joml.Vector4f v = new org.joml.Vector4f();
 
@@ -275,7 +276,7 @@ public final class OreOverlayRenderer {
                 double dist = Math.sqrt(dist2);
 
                 // 把点的中心投影到相机空间（view = R * T(-cam)）再乘 projection，拿到精确的屏幕像素坐标
-                v.set(cxw - (float) camX, cyw - (float) camY, czw - (float) camZ, 1.0f);
+                v.set(cxw, cyw, czw, 1.0f);
                 v.mul(pv);
                 if (v.w <= 0.05f) continue; // 在身后
                 float nx = v.x / v.w, ny = v.y / v.w;
@@ -286,7 +287,7 @@ public final class OreOverlayRenderer {
                 float sy = (-ny * 0.5f + 0.5f) * sh;
 
                 // 半径：近处约 5 个屏幕像素，远处按比例缩小，最小 1.5 像素
-                float radiusPx = Math.max(1.5f, Math.min(7.0f, (float) (0.45 * focalPx / dist)));
+                float radiusPx = Math.max(2.0f, Math.min(7.5f, (float) (0.55 * focalPx / Math.max(1.0, dist))));
 
                 String label = null;
                 float labelY = sy - 12;

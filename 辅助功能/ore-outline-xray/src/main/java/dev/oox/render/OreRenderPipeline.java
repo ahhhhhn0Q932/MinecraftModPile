@@ -130,14 +130,12 @@ public final class OreRenderPipeline {
                     }
                 }
             } else {
+                // 矿簇贴合描边 + 贪心合并：先把外露面合并成大矩形，只画每个大矩形的 4 条外框线，
+                // 相邻矿块之间的内部框线全部消失，得到的轮廓严格贴合矿簇阶梯外形。
                 for (Map.Entry<OreKind, List<ChunkOreData.OrePos>> e : data.byKind.entrySet()) {
                     OreKind kind = e.getKey();
-                    Set<Long> local = localSet(e.getValue());
                     float[] col = unpack(kind.rgb);
-                    for (ChunkOreData.OrePos ore : e.getValue()) {
-                        drawClusterEdges(lineBb, ore.x, ore.y, ore.z, lineThickness, col[0], col[1], col[2],
-                                kind, local, lookup);
-                    }
+                    greedyOutline(lineBb, e.getValue(), kind, lookup, lineThickness, col[0], col[1], col[2]);
                 }
             }
         }
@@ -257,6 +255,115 @@ public final class OreRenderPipeline {
      * 贪心网格合并：把矿簇外露的相邻共面四边形合并成大矩形。
      * 6 个方向分别按切片层建立 2D 掩码合并，顶点数相比逐方块面减少 5~10 倍。
      */
+    /** 贪心线框：合并共面的外露面，只输出合并矩形的外周 4 条棱（框严格贴合合并矩形边沿，0..1 不延长）。 */
+    private static void greedyOutline(BufferBuilder bb, List<ChunkOreData.OrePos> list, OreKind kind,
+                                      OreAt lookup, float t, float r, float g, float b) {
+        if (list.isEmpty()) return;
+        Set<Long> local = localSet(list);
+        for (int dir = 0; dir < 6; dir++) {
+            Map<Integer, Map<Integer, Set<Integer>>> planes = new HashMap<>();
+            for (ChunkOreData.OrePos p : list) {
+                int x = p.x, y = p.y, z = p.z;
+                switch (dir) {
+                    case 0 -> { if (sameOre(x - 1, y, z, kind, local, lookup)) continue; }
+                    case 1 -> { if (sameOre(x + 1, y, z, kind, local, lookup)) continue; }
+                    case 2 -> { if (sameOre(x, y - 1, z, kind, local, lookup)) continue; }
+                    case 3 -> { if (sameOre(x, y + 1, z, kind, local, lookup)) continue; }
+                    case 4 -> { if (sameOre(x, y, z - 1, kind, local, lookup)) continue; }
+                    default -> { if (sameOre(x, y, z + 1, kind, local, lookup)) continue; }
+                }
+                int slice, u, v;
+                switch (dir) {
+                    case 0 -> { slice = x; u = z; v = y; }
+                    case 1 -> { slice = x + 1; u = z; v = y; }
+                    case 2 -> { slice = y; u = x; v = z; }
+                    case 3 -> { slice = y + 1; u = x; v = z; }
+                    case 4 -> { slice = z; u = x; v = y; }
+                    default -> { slice = z + 1; u = x; v = y; }
+                }
+                planes.computeIfAbsent(slice, k -> new TreeMap<>())
+                        .computeIfAbsent(v, k -> new HashSet<>()).add(u);
+            }
+            for (var layer : planes.entrySet()) {
+                int slice = layer.getKey();
+                Map<Integer, Set<Integer>> grid = layer.getValue();
+                while (true) {
+                    boolean found = false;
+                    for (var it = grid.entrySet().iterator(); it.hasNext(); ) {
+                        var en = it.next();
+                        if (en.getValue().isEmpty()) { it.remove(); continue; }
+                        int u0 = en.getValue().iterator().next();
+                        for (int u : en.getValue()) if (u < u0) u0 = u;
+                        int w = 0;
+                        while (en.getValue().contains(u0 + w)) w++;
+                        int h = 1;
+                        outer:
+                        while (true) {
+                            Set<Integer> nextRow = grid.get(en.getKey() + h);
+                            if (nextRow == null) break;
+                            for (int du = 0; du < w; du++) if (!nextRow.contains(u0 + du)) break outer;
+                            h++;
+                        }
+                        // 画这个合并矩形的 4 条外框棱
+                        emitRectFrame(bb, dir, slice, u0, en.getKey(), w, h, t, r, g, b);
+                        for (int dv = 0; dv < h; dv++) {
+                            Set<Integer> rr = grid.get(en.getKey() + dv);
+                            for (int du = 0; du < w; du++) rr.remove(u0 + du);
+                        }
+                        found = true;
+                        break;
+                    }
+                    if (!found) break;
+                }
+            }
+        }
+    }
+
+    private static void emitRectFrame(BufferBuilder bb, int dir, int slice, int u, int v, int w, int h,
+                                      float t, float r, float g, float b) {
+        float hh = Math.max(0.004f, t * 0.5f);
+        switch (dir) {
+            case 0 -> {
+                float x = slice;
+                cube(bb, x - hh, v - hh, u, x + hh, v + hh, u + w, r, g, b, 1f);
+                cube(bb, x - hh, v + h - hh, u, x + hh, v + h + hh, u + w, r, g, b, 1f);
+                cube(bb, x - hh, v, u - hh, x + hh, v + h, u + hh, r, g, b, 1f);
+                cube(bb, x - hh, v, u + w - hh, x + hh, v + h, u + w + hh, r, g, b, 1f);
+            }
+            case 1 -> {
+                float x = slice;
+                cube(bb, x - hh, v - hh, u, x + hh, v + hh, u + w, r, g, b, 1f);
+                cube(bb, x - hh, v + h - hh, u, x + hh, v + h + hh, u + w, r, g, b, 1f);
+                cube(bb, x - hh, v, u - hh, x + hh, v + h, u + hh, r, g, b, 1f);
+                cube(bb, x - hh, v, u + w - hh, x + hh, v + h, u + w + hh, r, g, b, 1f);
+            }
+            case 2, 3 -> {
+                float y = slice;
+                cube(bb, u - hh, y - hh, v - hh, u + w + hh, y + hh, v + hh, r, g, b, 1f);
+                cube(bb, u - hh, y - hh, v + h - hh, u + w + hh, y + hh, v + h + hh, r, g, b, 1f);
+                cube(bb, u - hh, y - hh, v, u + hh, y + hh, v + h, r, g, b, 1f);
+                cube(bb, u + w - hh, y - hh, v, u + w + hh, y + hh, v + h, r, g, b, 1f);
+            }
+            case 4, 5 -> {
+                float z = slice;
+                cube(bb, u - hh, v - hh, z - hh, u + w + hh, v + hh, z + hh, r, g, b, 1f);
+                cube(bb, u - hh, v + h - hh, z - hh, u + w + hh, v + h + hh, z + hh, r, g, b, 1f);
+                cube(bb, u - hh, v, z - hh, u + hh, v + h, z + hh, r, g, b, 1f);
+                cube(bb, u + w - hh, v, z - hh, u + w + hh, v + h, z + hh, r, g, b, 1f);
+            }
+        }
+    }
+
+    private static void drawAxisSegX(BufferBuilder bb, float x, float y, float z0, float z1, float hh,
+                                     float r, float g, float b) {
+        cube(bb, x - hh, y - hh, z0, x + hh, y + hh, z1, r, g, b, 1f);
+    }
+
+    private static void drawAxisSegZ(BufferBuilder bb, float x, float z, float y0, float y1, float hh,
+                                     float r, float g, float b) {
+        cube(bb, x - hh, y0, z - hh, x + hh, y1, z + hh, r, g, b, 1f);
+    }
+
     private static void greedyFaces(BufferBuilder bb, List<ChunkOreData.OrePos> list, OreKind kind,
                                     OreAt lookup, float r, float g, float b, float a) {
         if (list.isEmpty()) return;

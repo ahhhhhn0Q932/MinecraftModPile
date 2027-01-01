@@ -39,7 +39,7 @@ public class OreOutlineXray implements ClientModInitializer {
     public static final String MOD_ID = "ore_outline_xray";
 
     private static OoxConfig config;
-    private static final net.minecraft.util.Identifier POINT_TEX_ID = new net.minecraft.util.Identifier(MOD_ID, "circle_dot.png");
+    private static net.minecraft.util.Identifier pointTexId = null;
     private static boolean pointTexRegistered = false;
 
     private static void ensurePointTexture() {
@@ -53,13 +53,14 @@ public class OreOutlineXray implements ClientModInitializer {
                 for (int x = 0; x < sz; x++) {
                     float d = (float) Math.sqrt((x - c) * (x - c) + (y - c) * (y - c));
                     int a = d <= rad - 1.2f ? 255 : (d >= rad + 0.5f ? 0 : (int) ((rad + 0.5f - d) / 1.7f * 255f));
-                    // NativeImage ABGR（低位 A, B, G, R）原生序用 rgba
-                    int rgba = ((a & 0xFF) << 24) | (0xFF << 16) | (0xFF << 8) | 0xFF;
-                    img.setColor(x, y, rgba);
+                    // NativeImage.setColor 接受 ARGB（0xAARRGGBB）并在内部转成 ABGR 存储
+                    int argb = ((a & 0xFF) << 24) | 0x00FFFFFF;
+                    img.setColor(x, y, argb);
                 }
             }
             net.minecraft.client.texture.NativeImageBackedTexture tex = new net.minecraft.client.texture.NativeImageBackedTexture(img);
-            MinecraftClient.getInstance().getTextureManager().registerDynamicTexture(POINT_TEX_ID.getPath(), tex);
+            pointTexId = MinecraftClient.getInstance().getTextureManager().registerDynamicTexture("oox_circle_dot", tex);
+            LOGGER.info("[OOX] 圆点贴图已注册: {}", pointTexId);
         } catch (Throwable t) {
             LOGGER.warn("[OOX] 创建圆点贴图失败，回退方形", t);
         }
@@ -154,7 +155,11 @@ public class OreOutlineXray implements ClientModInitializer {
                     float g = ((m.rgb >> 8) & 0xFF) / 255f;
                     float b = (m.rgb & 0xFF) / 255f;
                     com.mojang.blaze3d.systems.RenderSystem.setShaderColor(r, g, b, 1f);
-                    drawContext.drawTexture(POINT_TEX_ID, cx - size / 2, cy - size / 2, 0, 0, size, size, 64, 64);
+                    if (pointTexId != null) {
+                        drawContext.drawTexture(pointTexId, cx - size / 2, cy - size / 2, 0, 0, size, size, 64, 64);
+                    } else {
+                        drawContext.fill(cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2, 0xFF000000 | m.rgb);
+                    }
                     com.mojang.blaze3d.systems.RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
                     if (m.label != null) {
                         int tw = client.textRenderer.getWidth(m.label);
