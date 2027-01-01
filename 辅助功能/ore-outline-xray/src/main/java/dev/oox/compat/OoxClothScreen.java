@@ -36,7 +36,6 @@ public final class OoxClothScreen {
                     }
                 });
 
-        final boolean[] openHudMove = {false};
         ConfigEntryBuilder eb = builder.entryBuilder();
 
         // ==================== 1. 常规 ====================
