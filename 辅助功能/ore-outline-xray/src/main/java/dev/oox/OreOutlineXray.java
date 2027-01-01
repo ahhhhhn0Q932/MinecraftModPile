@@ -177,10 +177,13 @@ public class OreOutlineXray implements ClientModInitializer {
                         int tx = Math.round(m.sx) - tw / 2;
                         int ty = Math.round(m.labelY);
                         if (m.targeted) {
-                            // 准心指向的数字：黑底金框金字，远处也一眼看清
+                            // 准心指向的数字：黑底 + 该矿种强调色边框，文字同色提亮
+                            int accent = 0xFF000000 | (m.rgb & 0xFFFFFF);
+                            int textColor = brighten(m.rgb, 0.5f);
                             drawContext.fill(tx - 4, ty - 3, tx + tw + 4, ty + 11, 0xE0101010);
-                            drawContext.fill(tx - 4, ty - 3, tx + tw + 4, ty - 2, 0xFFFFD000);
-                            drawContext.drawTextWithShadow(client.textRenderer, Text.literal(m.label), tx, ty, 0xFFE680);
+                            drawContext.fill(tx - 4, ty - 3, tx + tw + 4, ty - 2, accent);
+                            drawContext.fill(tx - 4, ty + 10, tx + tw + 4, ty + 11, accent);
+                            drawContext.drawTextWithShadow(client.textRenderer, Text.literal(m.label), tx, ty, textColor);
                         } else {
                             drawContext.drawTextWithShadow(client.textRenderer, Text.literal(m.label), tx, ty, 0xFFFFFF);
                         }
@@ -205,6 +208,13 @@ public class OreOutlineXray implements ClientModInitializer {
                     config.enabled ? 0x55FF55 : 0xAAAAAA);
             drawContext.drawTextWithShadow(client.textRenderer, Text.literal(line2), x, y + 12, 0xB0FFB0);
         });
+    }
+
+    private static int brighten(int rgb, float mix) {
+        int r = Math.min(255, Math.round(((rgb >> 16) & 0xFF) * (1 - mix) + 255 * mix));
+        int g = Math.min(255, Math.round(((rgb >> 8) & 0xFF) * (1 - mix) + 255 * mix));
+        int b = Math.min(255, Math.round((rgb & 0xFF) * (1 - mix) + 255 * mix));
+        return (r << 16) | (g << 8) | b;
     }
 
     private static int clientPlayerBlockTickHash() {
