@@ -139,6 +139,8 @@ public class OreOutlineXray implements ClientModInitializer {
                     config.outlineStyle,
                     config.renderMode,
                     config.pointLabelEnabled ? config.pointLabelDistance : 0,
+                    config.pointLabelTargetEnabled,
+                    config.pointTargetTolerancePx,
                     vmin, vmax, enabledKinds);
         });
 
@@ -173,8 +175,14 @@ public class OreOutlineXray implements ClientModInitializer {
                         int tw = client.textRenderer.getWidth(m.label);
                         int tx = Math.round(m.sx) - tw / 2;
                         int ty = Math.round(m.labelY);
-                        // 纯 2D 白字带黑描边（不加黑底块遮挡），颜色与彩色圆点自然区分
-                        drawContext.drawTextWithShadow(client.textRenderer, Text.literal(m.label), tx, ty, 0xFFFFFF);
+                        if (m.targeted) {
+                            // 准心指向的数字：黑底金框金字，远处也一眼看清
+                            drawContext.fill(tx - 4, ty - 3, tx + tw + 4, ty + 11, 0xE0101010);
+                            drawContext.fill(tx - 4, ty - 3, tx + tw + 4, ty - 2, 0xFFFFD000);
+                            drawContext.drawTextWithShadow(client.textRenderer, Text.literal(m.label), tx, ty, 0xFFE680);
+                        } else {
+                            drawContext.drawTextWithShadow(client.textRenderer, Text.literal(m.label), tx, ty, 0xFFFFFF);
+                        }
                     }
                 }
             }

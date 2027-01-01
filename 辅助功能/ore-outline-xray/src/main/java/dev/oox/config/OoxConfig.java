@@ -28,6 +28,10 @@ public final class OoxConfig {
     /** 点模式下，距离玩家多少格以内显示矿簇数量数字（默认 8 格 = 0.5 区块） */
     public boolean pointLabelEnabled = true;
     public int pointLabelDistance = 8;
+    /** 点模式下：准心对准矿簇时显示其数字（即使超出普通显示距离） */
+    public boolean pointLabelTargetEnabled = true;
+    /** 准心锁定容差（屏幕像素半径，值越大越容易对准点；也支持直接看矿簇方块） */
+    public int pointTargetTolerancePx = 28;
     public float lineThickness = 0.045f;
     public float fillOpacity = 0.15f;
     public boolean antiXrayAssist = false;

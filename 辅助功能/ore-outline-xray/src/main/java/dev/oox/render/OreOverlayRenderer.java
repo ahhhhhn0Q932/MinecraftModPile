@@ -32,9 +32,10 @@ public final class OreOverlayRenderer {
         public final int rgb;            // 点颜色
         public final String label;       // 上方显示的数字文本（可为空表示不显示）
         public final float labelY;       // 标签顶部的屏幕 y
+        public final boolean targeted;   // 是否为准心瞄准点（数字可高亮放大）
 
-        public PointMarker(float sx, float sy, float radiusPx, int rgb, String label, float labelY) {
-            this.sx = sx; this.sy = sy; this.radiusPx = radiusPx; this.rgb = rgb; this.label = label; this.labelY = labelY;
+        public PointMarker(float sx, float sy, float radiusPx, int rgb, String label, float labelY, boolean targeted) {
+            this.sx = sx; this.sy = sy; this.radiusPx = radiusPx; this.rgb = rgb; this.label = label; this.labelY = labelY; this.targeted = targeted;
         }
     }
 
@@ -62,7 +63,7 @@ public final class OreOverlayRenderer {
 
     public void render(WorldRenderContext ctx, DataResolver resolver, int versionKey,
                        int showRadius, float fillAlpha, float lineThickness, String style, String renderMode,
-                       int pointLabelDistance,
+                       int pointLabelDistance, boolean pointTargetEnabled, int pointTargetTolerancePx,
                        int minY, int maxY, boolean[] enabledKinds) {
         if (ctx.world() == null || ctx.camera() == null) return;
         frame++;
@@ -93,7 +94,7 @@ public final class OreOverlayRenderer {
         if (pointMode) {
             // 点模式：收集可见范围内所有矿点，按「同矿种 + 连通关系」跨区块合并成一个簇，再画 2D 圆点
             buildScreenPointMarkers(resolver, centerCx, centerCz, r, view, projection,
-                    pointLabelDistance, enabledKinds);
+                    pointLabelDistance, pointTargetEnabled, pointTargetTolerancePx, enabledKinds);
             return; // 点模式完全不使用 VBO
         }
 
@@ -201,6 +202,7 @@ public final class OreOverlayRenderer {
      */
     private void buildScreenPointMarkers(DataResolver resolver, int centerCx, int centerCz, int r,
                                          Matrix4f view, Matrix4f projection, int pointLabelDistance,
+                                         boolean pointTargetEnabled, int pointTargetTolerancePx,
                                          boolean[] enabledKinds) {
         net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
         double camX = mc.gameRenderer.getCamera().getPos().x;
@@ -289,26 +291,33 @@ public final class OreOverlayRenderer {
                 // 半径：近处约 5 个屏幕像素，远处按比例缩小，最小 1.5 像素
                 float radiusPx = Math.max(2.0f, Math.min(7.5f, (float) (0.55 * focalPx / Math.max(1.0, dist))));
 
+                double screenCenterX = mc.getWindow().getScaledWidth() * 0.5;
+                double screenCenterY = mc.getWindow().getScaledHeight() * 0.5;
+                double crosshairD = Math.hypot(sx - screenCenterX, sy - screenCenterY);
+
+                boolean showByRange = pointLabelDistance > 0 && dist2 <= maxLabelD2;
+                boolean showByTarget = pointTargetEnabled && crosshairD <= pointTargetTolerancePx;
+
                 String label = null;
-                float labelY = sy - 12;
-                if (pointLabelDistance > 0 && dist2 <= maxLabelD2) {
+                float labelY = sy - radiusPx - 12f;
+                if (showByRange || showByTarget) {
                     label = String.valueOf(tail);
-                    // 标签底边紧贴圆点上方 3 像素（文字高 9 像素，所以顶部 = sy - radius - 12）
-                    labelY = sy - radiusPx - 12f;
                 }
-                pointMarkers.add(new PointMarker(sx, sy, radiusPx, kind.rgb, label, labelY));
+                pointMarkers.add(new PointMarker(sx, sy, radiusPx, kind.rgb, label, labelY, showByTarget));
             }
         }
 
         // 屏幕防重叠：太靠近的点，只保留最靠近玩家优先的标签（点本身全部画）
         // 简单处理：标签按屏幕格子去重（同 16x10 格内只留第一个）
+        // 准心瞄准的标签排最前并优先保留，其他普通标签避开重叠
+        pointMarkers.sort((a, b) -> Boolean.compare(b.targeted, a.targeted));
         java.util.Set<Long> occupied = new java.util.HashSet<>();
         for (int i = 0; i < pointMarkers.size(); i++) {
             PointMarker m = pointMarkers.get(i);
-            if (m.label == null) continue;
+            if (m.label == null || m.targeted) continue;
             long cell = (long) ((int) (m.sx / 16)) * 100000L + (int) (m.labelY / 10);
             if (!occupied.add(cell)) {
-                pointMarkers.set(i, new PointMarker(m.sx, m.sy, m.radiusPx, m.rgb, null, m.labelY));
+                pointMarkers.set(i, new PointMarker(m.sx, m.sy, m.radiusPx, m.rgb, null, m.labelY, false));
             }
         }
     }
