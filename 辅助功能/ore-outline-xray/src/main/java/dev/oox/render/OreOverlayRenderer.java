@@ -63,7 +63,7 @@ public final class OreOverlayRenderer {
 
     public void render(WorldRenderContext ctx, DataResolver resolver, int versionKey,
                        int showRadius, float fillAlpha, float lineThickness, String style, String renderMode,
-                       int pointLabelDistance, boolean pointTargetEnabled, int pointTargetTolerancePx,
+                       int pointLabelDistance, boolean pointTargetEnabled, int pointTargetTolerancePx, int pointTargetMaxDistance,
                        int minY, int maxY, boolean[] enabledKinds) {
         if (ctx.world() == null || ctx.camera() == null) return;
         frame++;
@@ -94,7 +94,7 @@ public final class OreOverlayRenderer {
         if (pointMode) {
             // 点模式：收集可见范围内所有矿点，按「同矿种 + 连通关系」跨区块合并成一个簇，再画 2D 圆点
             buildScreenPointMarkers(resolver, centerCx, centerCz, r, view, projection,
-                    pointLabelDistance, pointTargetEnabled, pointTargetTolerancePx, enabledKinds);
+                    pointLabelDistance, pointTargetEnabled, pointTargetTolerancePx, pointTargetMaxDistance, enabledKinds);
             return; // 点模式完全不使用 VBO
         }
 
@@ -202,7 +202,7 @@ public final class OreOverlayRenderer {
      */
     private void buildScreenPointMarkers(DataResolver resolver, int centerCx, int centerCz, int r,
                                          Matrix4f view, Matrix4f projection, int pointLabelDistance,
-                                         boolean pointTargetEnabled, int pointTargetTolerancePx,
+                                         boolean pointTargetEnabled, int pointTargetTolerancePx, int pointTargetMaxDistance,
                                          boolean[] enabledKinds) {
         net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
         double camX = mc.gameRenderer.getCamera().getPos().x;
@@ -296,7 +296,8 @@ public final class OreOverlayRenderer {
                 double crosshairD = Math.hypot(sx - screenCenterX, sy - screenCenterY);
 
                 boolean showByRange = pointLabelDistance > 0 && dist2 <= maxLabelD2;
-                boolean showByTarget = pointTargetEnabled && crosshairD <= pointTargetTolerancePx;
+                boolean showByTarget = pointTargetEnabled && crosshairD <= pointTargetTolerancePx
+                        && dist <= pointTargetMaxDistance;
 
                 String label = null;
                 float labelY = sy - radiusPx - 12f;
@@ -309,7 +310,24 @@ public final class OreOverlayRenderer {
 
         // 屏幕防重叠：太靠近的点，只保留最靠近玩家优先的标签（点本身全部画）
         // 简单处理：标签按屏幕格子去重（同 16x10 格内只留第一个）
-        // 准心瞄准的标签排最前并优先保留，其他普通标签避开重叠
+        // 只保留「最靠近屏幕准星」的唯一一个 targeted 标签，其余候选点全部取消准心高亮
+        int bestIdx = -1;
+        double bestScreenD2 = Double.MAX_VALUE;
+        double scx = sw * 0.5, scy = sh * 0.5;
+        for (int i = 0; i < pointMarkers.size(); i++) {
+            PointMarker m = pointMarkers.get(i);
+            if (!m.targeted) continue;
+            double d2 = (m.sx - scx) * (m.sx - scx) + (m.sy - scy) * (m.sy - scy);
+            if (d2 < bestScreenD2) { bestScreenD2 = d2; bestIdx = i; }
+        }
+        for (int i = 0; i < pointMarkers.size(); i++) {
+            PointMarker m = pointMarkers.get(i);
+            if (m.targeted && i != bestIdx) {
+                pointMarkers.set(i, new PointMarker(m.sx, m.sy, m.radiusPx, m.rgb, null, m.labelY, false));
+            }
+        }
+
+        // 普通标签防重叠（准心标签优先保留）
         pointMarkers.sort((a, b) -> Boolean.compare(b.targeted, a.targeted));
         java.util.Set<Long> occupied = new java.util.HashSet<>();
         for (int i = 0; i < pointMarkers.size(); i++) {

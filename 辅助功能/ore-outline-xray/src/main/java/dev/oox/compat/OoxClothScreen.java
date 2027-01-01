@@ -95,10 +95,14 @@ public final class OoxClothScreen {
                 .setDefaultValue(true)
                 .setTooltip(Text.literal("即使超出上面的距离，只要准心对准某个圆点，也会以金框标签显示它的数量"))
                 .setSaveConsumer(v -> c.pointLabelTargetEnabled = v).build());
-        pointSub.add(eb.startIntSlider(Text.literal("准心判定范围（像素）"), c.pointTargetTolerancePx, 8, 80)
-                .setDefaultValue(28)
-                .setTooltip(Text.literal("准心离圆点多近算「对准」（数值越大越容易触发）"))
+        pointSub.add(eb.startIntSlider(Text.literal("准心判定范围（像素）"), c.pointTargetTolerancePx, 4, 60)
+                .setDefaultValue(20)
+                .setTooltip(Text.literal("准心离圆点多近算「对准」；只显示最近的一个点"))
                 .setSaveConsumer(v -> c.pointTargetTolerancePx = v).build());
+        pointSub.add(eb.startIntSlider(Text.literal("准心显示最大距离（格）"), c.pointTargetMaxDistance, 4, 128)
+                .setDefaultValue(30)
+                .setTooltip(Text.literal("超过这个距离的矿点，准心指着也不显示数字（默认 30 格）"))
+                .setSaveConsumer(v -> c.pointTargetMaxDistance = v).build());
         renderCat.addEntry(pointSub.build());
 
         // ==================== 3. 透视范围 ====================

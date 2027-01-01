@@ -141,6 +141,7 @@ public class OreOutlineXray implements ClientModInitializer {
                     config.pointLabelEnabled ? config.pointLabelDistance : 0,
                     config.pointLabelTargetEnabled,
                     config.pointTargetTolerancePx,
+                    config.pointTargetMaxDistance,
                     vmin, vmax, enabledKinds);
         });
 
