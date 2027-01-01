@@ -1,4 +1,6 @@
 {
   "key.ore_outline_xray.toggle": "切换矿石透视",
-  "category.ore_outline_xray": "矿石透视"
+  "key.ore_outline_xray.cycle_render": "轮换渲染样式",
+  "key.ore_outline_xray.cycle_border_face": "切换边框/面渲染",
+  "key.ore_outline_xray.cycle_search": "轮换搜索模式"
 }

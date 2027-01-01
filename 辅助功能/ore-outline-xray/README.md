@@ -1,12 +1,12 @@
 # OreOutline Xray（矿石线框透视）
 
 > 目标版本：**Minecraft 1.20.1** · 加载器：**Fabric** · 渲染兼容：**Sodium 0.5.x（同时兼容无 Sodium 原版渲染）**
-> 当前状态：**v0.1.0 已构建出 jar（`build/libs/ore-outline-xray-0.1.18.jar`），未做游戏内实测**
+> 当前状态：**v0.1.0 已构建出 jar（`build/libs/ore-outline-xray-0.1.19.jar`），未做游戏内实测**
 
 详细方案见 **[docs/方案报告.md](./docs/方案报告.md)**。
 
 ## 功能
-一键开关（默认 **V** 键），三种搜索模式：
+一键开关（默认 **V** 键），快捷键：**R** 轮换渲染样式（逐方块/矿簇描边/外接框/点模式）、**B** 切换边框/面渲染、**G** 轮换搜索模式（扫描/混合/种子预测），均可在游戏「设置→按键绑定→矿石透视」里改键，三种搜索模式：
 
 1. **传统扫描（SCAN）**：高效扫描客户端已加载区块。调色板预判（整段无目标矿直接跳过）+ 主线程按 tick 预算逐区块扫描，结果按区块缓存。
 2. **种子反推（SEED）**：按世界种子还原原版矿脉生成——复刻 `ChunkRandom` 种子派生、放置修饰器链（count / rarity_filter / in_square / height_range / biome）、`OreFeature` 椭球矿脉与 `ScatteredOreFeature`（远古残骸）算法，在虚拟地形上模拟 `UNDERGROUND_ORES` 步骤，预测**尚未加载区块**的矿石。后台单线程低优先级逐区块计算。
@@ -53,10 +53,10 @@
 ## 构建
 ```bash
 GRADLE_USER_HOME=<缓存目录> gradle build
-# 产物：build/libs/ore-outline-xray-0.1.18.jar
+# 产物：build/libs/ore-outline-xray-0.1.19.jar
 ```
 依赖：JDK 17、Fabric Loom 1.7.4、fabric-api（运行时必装）。ModMenu 与 Cloth Config 在 `fabric.mod.json` 中声明为 `suggests`（可选），编译期仅 `modCompileOnly` 引用。
 
 ## 安装
-直接下载已构建好的 jar（无需自己编译）：[`releases/ore-outline-xray-0.1.18.jar`](./releases/ore-outline-xray-0.1.18.jar)（放在 `.minecraft/mods/` 即可）。
-也可以自己编译，把 `build/libs/ore-outline-xray-0.1.18.jar` 放进 `.minecraft/mods/`，需要 Fabric Loader ≥0.15 与 Fabric API。
+直接下载已构建好的 jar（无需自己编译）：[`releases/ore-outline-xray-0.1.19.jar`](./releases/ore-outline-xray-0.1.19.jar)（放在 `.minecraft/mods/` 即可）。
+也可以自己编译，把 `build/libs/ore-outline-xray-0.1.19.jar` 放进 `.minecraft/mods/`，需要 Fabric Loader ≥0.15 与 Fabric API。

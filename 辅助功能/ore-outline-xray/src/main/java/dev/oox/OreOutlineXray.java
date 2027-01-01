@@ -329,10 +329,54 @@ public class OreOutlineXray implements ClientModInitializer {
         if (OoxKeybinds.toggle == null) return;
         while (OoxKeybinds.toggle.wasPressed()) {
             setEnabled(!config.enabled);
-            if (client.player != null) {
-                client.player.sendMessage(Text.literal("[OOX] " + (config.enabled ? "开启" : "关闭"))
-                        .formatted(config.enabled ? Formatting.GREEN : Formatting.RED), true);
+            toast(client, config.enabled ? "开启" : "关闭", config.enabled ? Formatting.GREEN : Formatting.RED);
+        }
+        // 渲染样式轮换：PER_BLOCK -> CLUSTER -> VEIN_BOX -> POINT
+        if (OoxKeybinds.cycleRender != null) {
+            while (OoxKeybinds.cycleRender.wasPressed()) {
+                String[] order = {"PER_BLOCK", "CLUSTER", "VEIN_BOX", "POINT"};
+                int idx = 0;
+                for (int i = 0; i < order.length; i++) if (order[i].equals(config.outlineStyle)) idx = i;
+                config.outlineStyle = order[(idx + 1) % order.length];
+                config.save();
+                onConfigChanged();
+                String[] names = {"逐方块框线", "矿簇描边", "矿簇外接框", "点模式"};
+                toast(client, "渲染样式：" + names[(idx + 1) % names.length], Formatting.AQUA);
             }
+        }
+        // 边框/面快速切换：BORDER <-> FACE
+        if (OoxKeybinds.cycleBorderFace != null) {
+            while (OoxKeybinds.cycleBorderFace.wasPressed()) {
+                config.renderMode = "FACE".equals(config.renderMode) ? "BORDER" : "FACE";
+                config.save();
+                onConfigChanged();
+                toast(client, "渲染方式：" + ("FACE".equals(config.renderMode) ? "面渲染" : "边框渲染"), Formatting.YELLOW);
+            }
+        }
+        // 扫描模式轮换：SCAN -> HYBRID -> SEED
+        if (OoxKeybinds.cycleSearch != null) {
+            while (OoxKeybinds.cycleSearch.wasPressed()) {
+                String next = switch (config.mode) {
+                    case "SCAN" -> "HYBRID";
+                    case "HYBRID" -> "SEED";
+                    default -> "SCAN";
+                };
+                config.mode = next;
+                config.save();
+                onConfigChanged();
+                String label = switch (next) {
+                    case "SCAN" -> "传统扫描";
+                    case "HYBRID" -> "混合（扫描+预测）";
+                    default -> "种子预测";
+                };
+                toast(client, "搜索模式：" + label, Formatting.GOLD);
+            }
+        }
+    }
+
+    private static void toast(MinecraftClient client, String text, Formatting color) {
+        if (client.player != null) {
+            client.player.sendMessage(Text.literal("[OOX] " + text).formatted(color), true);
         }
     }
 
