@@ -20,6 +20,7 @@ public final class OoxClothScreen {
     private OoxClothScreen() {}
 
     public static Screen build(Screen parent) {
+        final boolean[] openHudMove = {false};
         OoxConfig c = OreOutlineXray.config();
 
         ConfigBuilder builder = ConfigBuilder.create()
@@ -28,8 +29,14 @@ public final class OoxClothScreen {
                 .setSavingRunnable(() -> {
                     c.save();
                     OreOutlineXray.onConfigChanged();
+                    if (openHudMove[0]) {
+                        openHudMove[0] = false;
+                        net.minecraft.client.MinecraftClient.getInstance()
+                                .setScreen(new OoxHudMoveScreen(parent));
+                    }
                 });
 
+        final boolean[] openHudMove = {false};
         ConfigEntryBuilder eb = builder.entryBuilder();
 
         // ==================== 1. 常规 ====================
@@ -45,7 +52,7 @@ public final class OoxClothScreen {
                 .setSaveConsumer(v -> c.mode = v.name()).build());
         general.addEntry(basic.build());
 
-        SubCategoryBuilder hud = sub(eb, "HUD 状态栏设置", "开关、背景与预设位置");
+        SubCategoryBuilder hud = sub(eb, "HUD 状态栏设置", "开关、背景、预设位置与自由拖动");
         hud.add(eb.startBooleanToggle(Text.literal("显示 HUD"), c.showHud)
                 .setDefaultValue(true)
                 .setSaveConsumer(v -> c.showHud = v).build());
@@ -55,12 +62,15 @@ public final class OoxClothScreen {
         hud.add(eb.startEnumSelector(Text.literal("HUD 预设位置"), HudPos.class, HudPos.of(c.hudPos))
                 .setDefaultValue(HudPos.TOP_LEFT)
                 .setSaveConsumer(v -> c.hudPos = v.name()).build());
+        hud.add(eb.startBooleanToggle(Text.literal("打开自由拖动界面（保存后进入）"), false)
+                .setTooltip(Text.literal("开启此开关并点击保存，进入拖动界面拖到任意位置（靠近边缘自动吸附）。也可直接输入 /oox hudmove"))
+                .setSaveConsumer(v -> { if (v) openHudMove[0] = true; }).build());
         general.addEntry(hud.build());
 
         // ==================== 2. 外观与渲染 ====================
         ConfigCategory renderCat = builder.getOrCreateCategory(Text.literal("② 外观与渲染"));
 
-        SubCategoryBuilder styleSub = sub(eb, "渲染样式（模式）", "切换矿点的显示方式");
+        SubCategoryBuilder styleSub = sub(eb, "渲染样式（模式）", "切换矿点的显示方式与颜色亮度");
         styleSub.add(eb.startEnumSelector(Text.literal("样式"), Style.class, Style.of(c.outlineStyle))
                 .setDefaultValue(Style.CLUSTER)
                 .setTooltip(Text.literal("矿簇描边=贴合外轮廓；逐方块=每格框；外接框=长方体框；点模式=画圆点"))
@@ -69,6 +79,11 @@ public final class OoxClothScreen {
                 .setDefaultValue(RenderMode.BORDER)
                 .setTooltip(Text.literal("边框=画线框；面渲染=只画矿簇最外层的半透明大面（两者严格独立）"))
                 .setSaveConsumer(v -> c.renderMode = v.name()).build());
+        styleSub.add(eb.startIntSlider(Text.literal("颜色亮度"), Math.round(c.colorBrightness * 100f), 15, 100)
+                .setDefaultValue(75)
+                .setTextGetter(v -> Text.literal(v + "%"))
+                .setTooltip(Text.literal("调节所有描边、面与圆点的亮度，避免颜色太亮刺眼（默认 75%，越低越暗）"))
+                .setSaveConsumer(v -> c.colorBrightness = v / 100f).build());
         renderCat.addEntry(styleSub.build());
 
         SubCategoryBuilder borderSub = sub(eb, "线框参数（边框模式）", "线框粗细与填充");
@@ -202,10 +217,10 @@ public final class OoxClothScreen {
     }
 
     public enum HudPos {
-        TOP_LEFT, BOTTOM_LEFT, TOP_RIGHT, BOTTOM_RIGHT, CENTER;
+        TOP_LEFT, BOTTOM_LEFT, TOP_RIGHT, BOTTOM_RIGHT, CENTER, CUSTOM;
 
         static HudPos of(String s) {
-            if (s == null || "CUSTOM".equals(s)) return TOP_LEFT;
+            if (s == null) return TOP_LEFT;
             try { return HudPos.valueOf(s); } catch (Exception e) { return TOP_LEFT; }
         }
 
@@ -217,6 +232,7 @@ public final class OoxClothScreen {
                 case TOP_RIGHT -> "右上角";
                 case BOTTOM_RIGHT -> "右下角";
                 case CENTER -> "屏幕居中";
+                case CUSTOM -> "自由位置（拖动后）";
             };
         }
     }

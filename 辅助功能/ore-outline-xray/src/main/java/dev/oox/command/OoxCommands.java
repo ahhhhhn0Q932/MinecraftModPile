@@ -137,6 +137,11 @@ public final class OoxCommands {
                         ctx.getSource().sendFeedback(Text.literal("[OOX] 已清除当前世界的历史扫描缓存（世界标识: " + dev.oox.data.WorldDataStore.currentKey() + "）"));
                         return 1;
                     }))
+                    .then(ClientCommandManager.literal("hudmove").executes(ctx -> {
+                        net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
+                        mc.setScreen(new dev.oox.compat.OoxHudMoveScreen(mc.currentScreen));
+                        return 1;
+                    }))
                     .then(ClientCommandManager.literal("style")
                             .then(ClientCommandManager.argument("name", StringArgumentType.word())
                                     .executes(ctx -> {

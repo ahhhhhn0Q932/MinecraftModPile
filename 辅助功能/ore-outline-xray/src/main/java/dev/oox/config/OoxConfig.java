@@ -45,6 +45,10 @@ public final class OoxConfig {
     public boolean hudBackground = true;
     /** HUD 预设位置：TOP_LEFT / BOTTOM_LEFT / TOP_RIGHT / BOTTOM_RIGHT / CENTER */
     public String hudPos = "TOP_LEFT";
+    public float hudX = 0.01f;
+    public float hudY = 0.06f;
+    /** 颜色亮度倍率 0.2 ~ 1.0（1.0 最亮，默认 0.75 防止刺眼） */
+    public float colorBrightness = 0.75f;
     /** 距离过滤：OFF / SPHERE（球形半径） / CYLINDER（水平圆柱，忽略上下距离） */
     public String rangeShape = "OFF";
     public int rangeRadiusBlocks = 32;

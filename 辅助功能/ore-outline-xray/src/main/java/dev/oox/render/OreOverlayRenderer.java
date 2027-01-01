@@ -64,6 +64,7 @@ public final class OreOverlayRenderer {
     public void render(WorldRenderContext ctx, DataResolver resolver, int versionKey,
                        int showRadius, float fillAlpha, float lineThickness, String style, String renderMode,
                        int pointLabelDistance, boolean pointTargetEnabled, int pointTargetTolerancePx, int pointTargetMaxDistance,
+                       float colorBrightness,
                        int minY, int maxY, boolean[] enabledKinds) {
         if (ctx.world() == null || ctx.camera() == null) return;
         frame++;
@@ -158,7 +159,8 @@ public final class OreOverlayRenderer {
         // 严格模式：面渲染只画面，边框渲染只画线
         float[] prevColor = RenderSystem.getShaderColor();
         RenderSystem.setShader(GameRenderer::getPositionColorProgram);
-        RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
+        float cb = Math.max(0.05f, Math.min(1f, colorBrightness));
+        RenderSystem.setShaderColor(cb, cb, cb, 1f);
         RenderSystem.disableDepthTest();
 
         if (faceMode) {

@@ -142,6 +142,7 @@ public class OreOutlineXray implements ClientModInitializer {
                     config.pointLabelTargetEnabled,
                     config.pointTargetTolerancePx,
                     config.pointTargetMaxDistance,
+                    config.colorBrightness,
                     vmin, vmax, enabledKinds);
         });
 
@@ -157,9 +158,10 @@ public class OreOutlineXray implements ClientModInitializer {
                     int cy = Math.round(m.sy);
                     int size = Math.max(3, Math.round(m.radiusPx * 2f));
                     // 画白色圆形贴图并用 ColorModulator 乘出矿种颜色（RenderSystem.setShaderColor）
-                    float r = ((m.rgb >> 16) & 0xFF) / 255f;
-                    float g = ((m.rgb >> 8) & 0xFF) / 255f;
-                    float b = (m.rgb & 0xFF) / 255f;
+                    float cb = Math.max(0.05f, Math.min(1f, config.colorBrightness));
+                    float r = ((m.rgb >> 16) & 0xFF) / 255f * cb;
+                    float g = ((m.rgb >> 8) & 0xFF) / 255f * cb;
+                    float b = (m.rgb & 0xFF) / 255f * cb;
                     if (pointTexId != null) {
                         // 开启混合，让圆贴图的透明边缘真正透明（画出来才是光滑圆而不是方块）
                         com.mojang.blaze3d.systems.RenderSystem.enableBlend();
@@ -234,6 +236,10 @@ public class OreOutlineXray implements ClientModInitializer {
             case "TOP_RIGHT" -> { x = sw - w - 6; y = 6; }
             case "BOTTOM_RIGHT" -> { x = sw - w - 6; y = sh - h - 32; }
             case "CENTER" -> { x = (sw - w) / 2; y = (sh - h) / 2; }
+            case "CUSTOM" -> {
+                x = Math.round(config.hudX * sw);
+                y = Math.round(config.hudY * sh);
+            }
             default -> { x = 6; y = 46; }
         }
         x = Math.max(0, Math.min(sw - w, x));
