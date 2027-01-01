@@ -14,7 +14,7 @@ public final class GeoConfig {
     private static final Path FILE = Path.of("config", "geographic_world.json");
     private static GeoConfig INSTANCE = new GeoConfig();
 
-    public double cycleL = GeoConstants.DEFAULT_CYCLE_L;
+    public double cycleL = 240000.0;
     public double spawnLatDeg = GeoConstants.SPAWN_LAT_DEG;
     public double yearDays = GeoConstants.YEAR_DAYS;
     public double obliquityDeg = GeoConstants.OBLIQUITY_DEG;
@@ -28,6 +28,7 @@ public final class GeoConfig {
     public int hudPresetPos = 0;
     public boolean hudOpaqueBackground = true;
     public boolean uiAnimationsEnabled = true;
+    public boolean hudAutoAvoid = true;
     public boolean defaultToGeoWorldPreset = true;
 
     public double zOffset() {

@@ -9,7 +9,7 @@
             "type": "minecraft:multi_noise",
             "preset": "minecraft:overworld"
           },
-          "cycle_l": 180000.0,
+          "cycle_l": 240000.0,
           "spawn_lat": 40.0
         },
         "settings": "minecraft:overworld"

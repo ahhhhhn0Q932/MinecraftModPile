@@ -29,7 +29,7 @@ public class GeoBiomeSource extends BiomeSource {
 
     public static final Codec<GeoBiomeSource> CODEC = RecordCodecBuilder.create(inst -> inst.group(
             MultiNoiseBiomeSource.CODEC.fieldOf("delegate").forGetter(g -> g.delegate),
-            Codec.DOUBLE.optionalFieldOf("cycle_l", GeoConstants.DEFAULT_CYCLE_L).forGetter(g -> g.cycleL),
+            Codec.DOUBLE.optionalFieldOf("cycle_l", 240000.0).forGetter(g -> g.cycleL),
             Codec.DOUBLE.optionalFieldOf("spawn_lat", GeoConstants.SPAWN_LAT_DEG).forGetter(g -> g.spawnLatDeg),
             Codec.BOOL.optionalFieldOf("physical_wind", true).forGetter(g -> g.physicalWind)
     ).apply(inst, GeoBiomeSource::new));
@@ -64,6 +64,15 @@ public class GeoBiomeSource extends BiomeSource {
         this.physicalWind = physicalWind;
     }
 
+    /** 运行时世界参数覆写（来自存档锁定值 GeoWorldParams），保证开档界面改的 L 与出生纬度真正作用到群系源 */
+    private static volatile Double overrideCycleL = null;
+    private static volatile Double overrideSpawnLat = null;
+    public static void setWorldOverrides(double cycleL, double spawnLat) {
+        overrideCycleL = cycleL; overrideSpawnLat = spawnLat;
+    }
+    public double effectiveCycleL() { return overrideCycleL != null ? overrideCycleL : cycleL; }
+    public double effectiveSpawnLat() { return overrideSpawnLat != null ? overrideSpawnLat : spawnLatDeg; }
+
     public MultiNoiseBiomeSource getDelegate() { return delegate; }
 
     @Override
@@ -75,13 +84,15 @@ public class GeoBiomeSource extends BiomeSource {
     }
 
     private double zOffset() {
-        return (cycleL / (2.0 * Math.PI)) * Math.asin(Math.max(-1.0, Math.min(1.0, spawnLatDeg / 90.0)));
+        double sp = effectiveSpawnLat();
+        double cl = effectiveCycleL();
+        return (cl / (2.0 * Math.PI)) * Math.asin(Math.max(-1.0, Math.min(1.0, sp / 90.0)));
     }
 
     /** 单点地表气候与群系计算（线程安全，纯输入确定） */
     private RegistryEntry<Biome> computeSurfaceBiome(Registry<Biome> biomeReg, int bx, int bz, double doy) {
         long seed = activeWorldSeed;
-        double lat = LatitudeMath.latitudeDeg(bz, cycleL, zOffset());
+        double lat = LatitudeMath.latitudeDeg(bz, effectiveCycleL(), zOffset());
         double h = dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(bx, bz, seed, -64.0, 310.0, 0.45);
         double waterDepth = Math.max(0.0, 64.0 - h);
         double relAlt = Math.max(0.0, h - 64.0);

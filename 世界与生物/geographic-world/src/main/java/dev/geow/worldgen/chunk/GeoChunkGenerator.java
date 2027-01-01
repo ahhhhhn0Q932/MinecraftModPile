@@ -82,15 +82,26 @@ public class GeoChunkGenerator extends ChunkGenerator {
     @Override
     public int getSeaLevel() { return delegateNoise.getSeaLevel(); }
 
-    private int[] heightMapFor(ChunkPos cp, long seed, int minY, int maxY) {
+    public static int[] heightMapForStatic(ChunkPos cp, long seed, int minY, int maxY) {
         long key = cp.toLong();
         int[] arr = HEIGHT_CACHE.get(key);
         if (arr != null) return arr;
         int[] fresh = new int[256];
+        double[][] raw = new double[20][20];
+        int minXI = cp.x * 16 - 2, minZI = cp.z * 16 - 2;
+        for (int r = 0; r < 20; r++) {
+            for (int c = 0; c < 20; c++) {
+                raw[r][c] = GeoHeightMath.surfaceHeight(minXI + c, minZI + r, seed, minY, maxY, 0.45);
+            }
+        }
         for (int dz = 0; dz < 16; dz++) {
             for (int dx = 0; dx < 16; dx++) {
-                double h = GeoHeightMath.surfaceHeight(cp.x * 16 + dx, cp.z * 16 + dz, seed, minY, maxY, 0.45);
-                fresh[dz * 16 + dx] = (int) Math.round(h);
+                int rr = dz + 2, cc = dx + 2;
+                double h = (raw[rr][cc] * 4.0
+                        + (raw[rr - 1][cc] + raw[rr + 1][cc] + raw[rr][cc - 1] + raw[rr][cc + 1]) * 2.0
+                        + (raw[rr - 1][cc - 1] + raw[rr - 1][cc + 1] + raw[rr + 1][cc - 1] + raw[rr + 1][cc + 1])) / 16.0;
+                double micro = dev.geow.geo.GeoHashes.fbm2((minXI + dx) * 0.11, (minZI + dz) * 0.11, seed + 501L, 2) * 2.6;
+                fresh[dz * 16 + dx] = (int) Math.round(h + micro);
             }
         }
         if (HEIGHT_CACHE.size() > HEIGHT_CACHE_MAX) {
@@ -105,65 +116,104 @@ public class GeoChunkGenerator extends ChunkGenerator {
     @Override
     public CompletableFuture<Chunk> populateNoise(Executor executor, Blender blender, NoiseConfig noiseConfig,
                                                   StructureAccessor structureAccessor, Chunk chunk) {
-        long seed = seedFromNoiseConfig(noiseConfig);
+        long seed = dev.geow.worldgen.GeoSeedHolder.getSeed();
         int minY = chunk.getBottomY();
-        int maxY = chunk.getTopY() - 2; // 不顶到最高格
+        int maxY = Math.min(chunk.getTopY() - 2, 310);
         int seaY = getSeaLevel();
-        int[] hs = heightMapFor(chunk.getPos(), seed, minY + 6, Math.min(maxY, getWorldHeight() + getMinimumY() - 2));
+        int[] hs = heightMapForStatic(chunk.getPos(), seed, minY + 6, maxY);
 
         BlockState stone = Blocks.STONE.getDefaultState();
         BlockState water = Blocks.WATER.getDefaultState();
         BlockState bedrock = Blocks.BEDROCK.getDefaultState();
         BlockState deepslate = Blocks.DEEPSLATE.getDefaultState();
+        BlockState dirt = Blocks.DIRT.getDefaultState();
+        BlockState grass = Blocks.GRASS_BLOCK.getDefaultState();
+        BlockState sand = Blocks.SAND.getDefaultState();
+        BlockState sandstone = Blocks.SANDSTONE.getDefaultState();
+        BlockState gravel = Blocks.GRAVEL.getDefaultState();
+        BlockState air = Blocks.AIR.getDefaultState();
+
+        // 先根据区块 4 个中心点群系判定主要地貌倾向（荒漠/海边沙地/苔原）
+        int[] surfTopKind = new int[256]; // 0=草皮, 1=沙+砂岩, 2=沙砾海底, 3=雪原, 4=苔原苔藓, 5=裸岩
+        for (int dz = 0; dz < 16; dz++) {
+            for (int dx = 0; dx < 16; dx++) {
+                int i = dz * 16 + dx;
+                int h = hs[i];
+                surfTopKind[i] = 0;
+                if (h < seaY - 2) surfTopKind[i] = 2;
+                else if (h <= seaY + 1) surfTopKind[i] = 1;
+            }
+        }
+        // 查询群系容器（在 populateBiomes 阶段可能还没写，故用噪声纯函数粗判荒漠/苔原保持一致）
+        for (int dz = 0; dz < 16; dz++) {
+            for (int dx = 0; dx < 16; dx++) {
+                int i = dz * 16 + dx;
+                int wx = chunk.getPos().getStartX() + dx;
+                int wz = chunk.getPos().getStartZ() + dz;
+                double lat = dev.geow.geo.LatitudeMath.latitudeDeg(wz, 240000.0, 17591.8666);
+                double a = Math.abs(lat);
+                if (surfTopKind[i] == 0) {
+                    // 副热带高压干旱核心与极地冰原快速预分类（真正精细顶面在 buildSurface 阶段按实际群系精修）
+                    if (a >= 58 && a < 66) surfTopKind[i] = 4;
+                    else if (a > 70) surfTopKind[i] = 3;
+                }
+            }
+        }
 
         ChunkSection[] sections = chunk.getSectionArray();
         int bottomSection = chunk.getBottomSectionCoord();
+        Heightmap hmOcean = chunk.getHeightmap(Heightmap.Type.OCEAN_FLOOR_WG);
+        Heightmap hmWorld = chunk.getHeightmap(Heightmap.Type.WORLD_SURFACE_WG);
 
-        // 快速按段填充（16^3 网格，PalettedContainer 锁内批写）
         for (int si = 0; si < sections.length; si++) {
             ChunkSection sec = sections[si];
             int secY = (bottomSection + si) * 16;
-            // 整段低于海平面最低海底且无地形：预先检查是否纯空
-            int minCol = 999, maxCol = -999;
-            for (int i = 0; i < 256; i++) { minCol = Math.min(minCol, hs[i]); maxCol = Math.max(maxCol, hs[i]); }
-            if (maxCol < secY && seaY < secY) {
-                sec.setBlockState(0, 0, 0, net.minecraft.block.Blocks.AIR.getDefaultState(), false); // touch to init
-                continue;
-            }
             for (int y = 0; y < 16; y++) {
                 int wy = secY + y;
                 for (int z = 0; z < 16; z++) {
                     for (int x = 0; x < 16; x++) {
-                        int h = hs[z * 16 + x];
+                        int idx = z * 16 + x;
+                        int h = hs[idx];
                         BlockState st;
                         if (wy <= minY + 1) st = bedrock;
-                        else if (wy <= h) st = (wy < 0 && wy < h - 12) ? deepslate : stone;
-                        else if (wy < seaY) st = water;
-                        else st = net.minecraft.block.Blocks.AIR.getDefaultState();
+                        else if (wy <= h) {
+                            int depth = h - wy; // 距该列顶面的深度
+                            if (depth == 0) {
+                                // 顶层地表方块（第一刻就铺对！）
+                                switch (surfTopKind[idx]) {
+                                    case 1: st = sand; break;
+                                    case 2: st = (((x * 31 + z * 17) & 3) == 0) ? gravel : dirt; break;
+                                    case 3: st = grass; break;
+                                    case 4: st = (((x + z) & 1) == 0) ? Blocks.PODZOL.getDefaultState() : Blocks.COARSE_DIRT.getDefaultState(); break;
+                                    default: st = grass; break;
+                                }
+                            } else if (depth <= 3) {
+                                st = (surfTopKind[idx] == 1) ? (depth == 3 ? sandstone : sand) : dirt;
+                            } else {
+                                st = (wy < 0 && depth > 14) ? deepslate : stone;
+                            }
+                        } else if (wy < seaY) st = water;
+                        else st = air;
+
                         if (!st.isAir()) {
                             sec.setBlockState(x, y, z, st, false);
-                            chunk.getHeightmap(Heightmap.Type.OCEAN_FLOOR_WG).trackUpdate(x, wy, z, st);
-                            chunk.getHeightmap(Heightmap.Type.WORLD_SURFACE_WG).trackUpdate(x, wy, z, st);
+                            hmOcean.trackUpdate(x, wy, z, st);
+                            hmWorld.trackUpdate(x, wy, z, st);
                         }
                     }
                 }
             }
         }
-
-        // 让原版 Delegate 做群系填充（使用我们自己的 GeoBiomeSource）
         return CompletableFuture.completedFuture(chunk);
-    }
-
-    /** 从 NoiseConfig 或当前区块群系种子上下文解析世界种子 */
-    private long seedFromNoiseConfig(NoiseConfig nc) {
-        return dev.geow.worldgen.GeoSeedHolder.getSeed();
     }
 
     @Override
     public int getHeight(int x, int z, Heightmap.Type heightmap, HeightLimitView world, NoiseConfig noiseConfig) {
         int minY = world.getBottomY();
         int maxY = Math.min(minY + world.getHeight() - 2, 310);
-        return (int) Math.round(GeoHeightMath.surfaceHeight(x, z, dev.geow.worldgen.GeoSeedHolder.getSeed(), minY + 6, maxY, 0.45)) + 1;
+        ChunkPos cp = new ChunkPos(x >> 4, z >> 4);
+        int[] hs = heightMapForStatic(cp, dev.geow.worldgen.GeoSeedHolder.getSeed(), minY + 6, maxY);
+        return hs[(z & 15) * 16 + (x & 15)] + 1; // 高度图约定返回顶面第一个空气格
     }
 
     @Override
@@ -185,22 +235,64 @@ public class GeoChunkGenerator extends ChunkGenerator {
 
     @Override
     public void buildSurface(ChunkRegion region, StructureAccessor structures, NoiseConfig noiseConfig, Chunk chunk) {
-        delegateNoise.buildSurface(region, structures, noiseConfig, chunk);
         var worldProps = dev.geow.world.GeoClientWorldCache.paramsForCurrentWorld();
-        SurfaceDecorator.apply(chunk, dev.geow.worldgen.GeoSeedHolder.getSeed(), worldProps.cycleL, worldProps.zOffset(), getSeaLevel());
+        int minY = chunk.getBottomY(), maxY = Math.min(chunk.getTopY() - 2, 310);
+        int[] hs = heightMapForStatic(chunk.getPos(), dev.geow.worldgen.GeoSeedHolder.getSeed(), minY + 6, maxY);
+        SurfaceDecorator.applyExact(chunk, hs, dev.geow.worldgen.GeoSeedHolder.getSeed(),
+                worldProps.cycleL, worldProps.zOffset(), getSeaLevel());
     }
 
+    /** 各区块的真实地表高度缓存（供 carve 判断保护壳深度用） */
+    public static final java.util.Map<Long, int[]> SURFACE_HEIGHTS_FOR_CARVE = new java.util.concurrent.ConcurrentHashMap<>();
 
     @Override
     public void carve(ChunkRegion chunkRegion, long seed, NoiseConfig noiseConfig, BiomeAccess world,
                       StructureAccessor structureAccessor, Chunk chunk, GenerationStep.Carver carverStep) {
+        // 原版 carve 按原版噪声高度掏洞，会在我们的高山上切出巨型天坑/大裂谷，还会把村庄地基掏空悬在半空。
+        // 解决：先记录 carve 前的各列顶面高度，让 delegateNoise 照常执行原版 carving（保留地下洞穴/深暗之域），
+        // carve 结束后把「地表保护壳内（距列顶面 20 格以内）」被挖掉的方块恢复为石头/水体（非海平面以下水体区域不恢复水而是填石护坡）！
+        int bottomY = chunk.getBottomY();
+        int[] tops = new int[256];
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                int t = heightMapForStatic(chunk.getPos(), seed, bottomY + 6, 310)[z * 16 + x] + 1;
+                tops[z * 16 + x] = t;
+            }
+        }
         delegateNoise.carve(chunkRegion, seed, noiseConfig, world, structureAccessor, chunk, carverStep);
+
+        BlockPos.Mutable pos = new BlockPos.Mutable();
+        int chunkMinX = chunk.getPos().getStartX();
+        int chunkMinZ = chunk.getPos().getStartZ();
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                int topY = tops[z * 16 + x];
+                // 对「海底」不填海（海沟水体保留）；只保护高于海平面以上的陆地表层保护壳
+                int protectStart = Math.max(getSeaLevel() + 1, topY - 20);
+                if (topY <= getSeaLevel() + 2) continue; // 海岸沙滩/浅水不强行回填
+                for (int y = Math.max(bottomY + 2, protectStart); y <= topY - 1; y++) {
+                    pos.set(chunkMinX + x, y, chunkMinZ + z);
+                    BlockState cur = chunk.getBlockState(pos);
+                    if (cur.isAir() || cur.getFluidState().isIn(net.minecraft.registry.tag.FluidTags.LAVA)) {
+                        // 仅恢复我们原来填的石头或深层深板岩，不覆盖非本类写入的结构方块
+                        BlockState restore = (y < 0 && y < topY - 14) ? Blocks.DEEPSLATE.getDefaultState() : Blocks.STONE.getDefaultState();
+                        chunk.setBlockState(pos, restore, false);
+                    }
+                }
+            }
+        }
     }
 
     @Override
     public CompletableFuture<Chunk> populateBiomes(java.util.concurrent.Executor executor, NoiseConfig noiseConfig,
                                                    Blender blender, StructureAccessor structureAccessor, Chunk chunk) {
         return delegateNoise.populateBiomes(executor, noiseConfig, blender, structureAccessor, chunk);
+    }
+
+    @Override
+    public void generateFeatures(net.minecraft.world.StructureWorldAccess world, Chunk chunk, StructureAccessor structureAccessor) {
+        super.generateFeatures(world, chunk, structureAccessor);
+        dev.geow.worldgen.chunk.ForestTreeDecorator.generateForestTrees(world, chunk, dev.geow.worldgen.GeoSeedHolder.getSeed());
     }
 
     @Override

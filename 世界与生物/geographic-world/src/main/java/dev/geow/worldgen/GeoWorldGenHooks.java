@@ -35,6 +35,13 @@ public final class GeoWorldGenHooks {
     public static volatile int spawnSearchRadius = 32000;
 
     public static void register() {
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+            var ow = server.getOverworld();
+            if (ow != null) {
+                var wp = dev.geow.world.GeoWorldState.get(ow);
+                GeoBiomeSource.setWorldOverrides(wp.cycleL, wp.spawnLatDeg);
+            }
+        });
         ServerWorldEvents.LOAD.register((server, world) -> {
             if (world.getRegistryKey().equals(net.minecraft.world.World.OVERWORLD)) {
                 spawnLocked = false;

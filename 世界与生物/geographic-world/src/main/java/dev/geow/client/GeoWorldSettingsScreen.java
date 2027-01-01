@@ -71,7 +71,7 @@ public class GeoWorldSettingsScreen extends Screen {
 
             // 左栏：尺度与天文滑块（标签文字用左侧标题或滑块内嵌）
             int sW = col1W - 24;
-            sCycle = addDrawableChild(makeSlider(col1X + 12, cardTop + 28, sW, "纬度循环周期 L", p.cycleL, 120000, 240000, v -> { p.cycleL = Math.round(v); previewDirty = true; }));
+            sCycle = addDrawableChild(makeSlider(col1X + 12, cardTop + 28, sW, "纬度循环周期 L", p.cycleL, 240000, 480000, v -> { p.cycleL = Math.round(v); previewDirty = true; }));
             sLat   = addDrawableChild(makeSlider(col1X + 12, cardTop + 62, sW, "出生纬度", p.spawnLatDeg, -45.0, 45.0, v -> { p.spawnLatDeg = round1(v); previewDirty = true; }));
             sYear  = addDrawableChild(makeSlider(col1X + 12, cardTop + 96, sW, "一年游戏天数", p.yearDays, 48.0, 192.0, v -> { p.yearDays = Math.round(v); previewDirty = true; }));
             sObliq = addDrawableChild(makeSlider(col1X + 12, cardTop + 130, sW, "黄赤交角 ε", p.obliquityDeg, 0.0, 40.0, v -> { p.obliquityDeg = round2(v); previewDirty = true; }));
@@ -126,7 +126,7 @@ public class GeoWorldSettingsScreen extends Screen {
             // ===== 窄屏兼容（手机测试用） =====
             int lx = Math.max(12, width / 2 - 220);
             int sW = Math.min(185, Math.max(130, width / 2 - lx - 12));
-            sCycle = addDrawableChild(makeSlider(lx, 46, sW, "纬度周期L", p.cycleL, 120000, 240000, v -> { p.cycleL = Math.round(v); previewDirty = true; }));
+            sCycle = addDrawableChild(makeSlider(lx, 46, sW, "纬度周期L", p.cycleL, 240000, 480000, v -> { p.cycleL = Math.round(v); previewDirty = true; }));
             sLat   = addDrawableChild(makeSlider(lx, 72, sW, "出生纬度", p.spawnLatDeg, -45.0, 45.0, v -> { p.spawnLatDeg = round1(v); previewDirty = true; }));
             sYear  = addDrawableChild(makeSlider(lx, 98, sW, "一年天数", p.yearDays, 48.0, 192.0, v -> { p.yearDays = Math.round(v); previewDirty = true; }));
             sObliq = addDrawableChild(makeSlider(lx, 124, sW, "黄赤交角ε", p.obliquityDeg, 0.0, 40.0, v -> { p.obliquityDeg = round2(v); previewDirty = true; }));
@@ -174,7 +174,7 @@ public class GeoWorldSettingsScreen extends Screen {
     private void applyPreset(String kind) {
         if ("grand".equals(kind)) {
             // 宏大探索档：更大纬度周期、更高大陆比例、增强山系
-            p.cycleL = 240000.0;
+            p.cycleL = 300000.0;
             p.spawnLatDeg = 40.0;
             p.yearDays = 120.0;
             p.obliquityDeg = 23.44;
@@ -184,7 +184,7 @@ public class GeoWorldSettingsScreen extends Screen {
             p.physicalWindEnabled = true;
         } else {
             // 均衡档：PC 默认舒适尺度
-            p.cycleL = 180000.0;
+            p.cycleL = 240000.0;
             p.spawnLatDeg = 40.0;
             p.yearDays = 96.0;
             p.obliquityDeg = 23.44;
@@ -197,7 +197,7 @@ public class GeoWorldSettingsScreen extends Screen {
     }
 
     private void refreshSlidersInPlace() {
-        setSliderNorm(sCycle, p.cycleL, 120000, 240000, "纬度循环周期 L");
+        setSliderNorm(sCycle, p.cycleL, 240000, 480000, "纬度循环周期 L");
         setSliderNorm(sLat, p.spawnLatDeg, -45.0, 45.0, "出生纬度");
         setSliderNorm(sYear, p.yearDays, 48.0, 192.0, "一年游戏天数");
         setSliderNorm(sObliq, p.obliquityDeg, 0.0, 40.0, "黄赤交角 ε");

@@ -10,7 +10,7 @@ import net.minecraft.world.PersistentState;
  * Step 1 阶段先锁定纬度/天文/尺度/开关参数，板块地形骨架在 Step 3 接入。
  */
 public class GeoWorldParams extends PersistentState {
-    public double cycleL = GeoConstants.DEFAULT_CYCLE_L;
+    public double cycleL = 240000.0;
     public double spawnLatDeg = GeoConstants.SPAWN_LAT_DEG;
     public double yearDays = GeoConstants.YEAR_DAYS;
     public double obliquityDeg = GeoConstants.OBLIQUITY_DEG;

@@ -80,7 +80,10 @@ public class GeographicWorldClient implements ClientModInitializer {
 
             int w = Math.max(mc.textRenderer.getWidth(l1), mc.textRenderer.getWidth(l2)) + 12;
             int h = 32;
-            int[] pos = presetPos(dev.geow.GeoConfig.get().hudPresetPos, mc.getWindow().getScaledWidth(), mc.getWindow().getScaledHeight(), w, h);
+            int[] pos = HudLayoutAvoider.resolvePosition(
+                    dev.geow.GeoConfig.get().hudPresetPos,
+                    dev.geow.GeoConfig.get().hudAutoAvoid,
+                    mc.getWindow().getScaledWidth(), mc.getWindow().getScaledHeight(), w, h);
 
             if (dev.geow.GeoConfig.get().hudOpaqueBackground) {
                 ctx.fill(pos[0], pos[1], pos[0] + w, pos[1] + h, 0xFF17191D);
