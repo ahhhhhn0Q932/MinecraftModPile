@@ -1,61 +1,111 @@
 package dev.geow.worldgen;
 
 import dev.geow.worldgen.biome.GeoBiomeSource;
-import dev.geow.worldgen.chunk.GeoChunkGenerator;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.minecraft.block.Blocks;
 import net.minecraft.registry.RegistryKeys;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.Heightmap;
 
-/** 将服务端真实世界种子与生物群系动态注册表绑定到生成上下文（BiomeSource 自身不存种子字段，满足铁律）。 */
+/** 将服务端真实世界种子与生物群系动态注册表绑定到生成上下文，并提供可靠的干燥陆地出生点保护。 */
 public final class GeoWorldGenHooks {
     private GeoWorldGenHooks() {}
 
-    private static final java.util.Set<net.minecraft.util.math.BlockPos> SPAWN_ADJUSTED = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    private static volatile boolean spawnAdjustedOnce = false;
+    private static volatile boolean spawnAdjustedThisServer = false;
+    private static volatile BlockPos safeLandSpawn = null;
+    private static final Set<UUID> welcomedPlayers = ConcurrentHashMap.newKeySet();
 
-    private static double GeoHeightMathTestHeight(int x, int z, long seed) { return dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(x, z, seed, -58, 310, 0.45); }
     public static void register() {
-        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(server -> {
-            if (spawnAdjustedOnce) return;
-            var ow = server.getOverworld();
-            if (ow == null || ow.getChunkManager().getChunk(0, 0, net.minecraft.world.chunk.ChunkStatus.FULL, false) == null) return;
-            long seed = GeoSeedHolder.getSeed();
-            if (seed == 0L) seed = ow.getSeed();
-            // 从出生点向外螺旋搜索最近的陆地列（H >= 76 且 < 175，坡度平缓），把世界出生点放在舒适的大陆上
-            for (int r = 0; r <= 12000; r += 64) {
-                for (int a = 0; a < 8 && r > 0; a++) {
-                    double ang = a * Math.PI / 4.0;
-                    int x = (int) Math.round(r * Math.cos(ang));
-                    int z = (int) Math.round(r * Math.sin(ang));
-                    double h = dev.geow.worldgen.chunk.GeoHeightMath.surfaceHeight(x, z, seed, -58, 310, 0.45);
-                    if (h >= 76.0 && h <= 175.0) {
-                        // 再确认附近不泡水
-                        int safeX = x, safeZ = z;
-                        ow.setSpawnPos(new net.minecraft.util.math.BlockPos(safeX, 150, safeZ), 0.0f);
-                        spawnAdjustedOnce = true;
-                        dev.geow.GeographicWorld.LOGGER.info("[GeographicWorld] 出生点已自动调整至舒适陆地：({}, {}) 地表高度 Y={}",
-                            safeX, safeZ, (int) h);
-                        return;
-                    }
-                }
-                if (r == 0) break;
-            }
-        });
-        net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
-            // 新玩家首次进服且出生点已调整时，若当前位置在水下则挪到安全大陆出生点
-            var sp = handler.player;
-            if (sp.getY() < 64 || sp.getEntityWorld().getFluidState(sp.getBlockPos()).isIn(net.minecraft.registry.tag.FluidTags.WATER)) {
-                var ow = server.getOverworld();
-                net.minecraft.util.math.BlockPos spawnPos = new net.minecraft.util.math.BlockPos(ow.getLevelProperties().getSpawnX(), ow.getLevelProperties().getSpawnY(), ow.getLevelProperties().getSpawnZ());
-                int topY = ow.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, spawnPos.getX(), spawnPos.getZ());
-                sp.requestTeleport(spawnPos.getX() + 0.5, Math.max(66, topY + 1), spawnPos.getZ() + 0.5);
-            }
-        });
         ServerWorldEvents.LOAD.register((server, world) -> {
+            if (world.getRegistryKey().equals(net.minecraft.world.World.OVERWORLD)) {
+                spawnAdjustedThisServer = false;
+                safeLandSpawn = null;
+                welcomedPlayers.clear();
+            }
             long seed = world.getSeed();
             GeoSeedHolder.setSeed(seed);
             GeoBiomeSource.setWorldSeed(seed);
             var biomeReg = server.getRegistryManager().get(RegistryKeys.BIOME);
             if (biomeReg != null) GeoBiomeSource.bindGlobalRegistry(biomeReg);
         });
+
+        // 每个 tick 尝试寻找距离原始出生点最近的陆地出生点（在区块已生成后）
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (spawnAdjustedThisServer) return;
+            ServerWorld ow = server.getOverworld();
+            if (ow == null) return;
+            // 必须出生点附近区块已经生成完整
+            int cx = ow.getLevelProperties().getSpawnX() >> 4, cz = ow.getLevelProperties().getSpawnZ() >> 4;
+            if (ow.getChunkManager().getChunk(cx, cz, net.minecraft.world.chunk.ChunkStatus.FULL, false) == null) return;
+            BlockPos found = findDryLand(ow, ow.getLevelProperties().getSpawnX(), ow.getLevelProperties().getSpawnZ(), 2400);
+            if (found != null) {
+                safeLandSpawn = found;
+                spawnAdjustedThisServer = true;
+                ow.setSpawnPos(found, 0.0f);
+                dev.geow.GeographicWorld.LOGGER.info("[GeographicWorld] 世界出生点已固定在干燥陆地：({}, {}, {})", found.getX(), found.getY(), found.getZ());
+            } else {
+                // 出生点周围 2.4km 内确实全是海洋：标记已尝试但保留，等新玩家进服时再做一次大范围 10km 搜索
+                spawnAdjustedThisServer = true;
+            }
+        });
+
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            ServerPlayerEntity sp = handler.player;
+            if (welcomedPlayers.add(sp.getUuid())) {
+                // 新玩家第一次进入：判断当前位置是否泡在水里，如果是则传送到干燥陆地
+                boolean inWater = isWet(owFor(sp), sp.getBlockPos()) || sp.getEntityWorld().getFluidState(sp.getBlockPos()).isIn(net.minecraft.registry.tag.FluidTags.WATER);
+                if (inWater) {
+                    BlockPos target = safeLandSpawn != null ? safeLandSpawn : findDryLand(owFor(sp), (int) sp.getX(), (int) sp.getZ(), 10000);
+                    if (target != null) {
+                        sp.requestTeleport(target.getX() + 0.5, target.getY() + 1.0, target.getZ() + 0.5);
+                        dev.geow.GeographicWorld.LOGGER.info("[GeographicWorld] 已将落水出生玩家移至干燥陆地 ({}, {}, {})", target.getX(), target.getY(), target.getZ());
+                    }
+                }
+            }
+        });
+    }
+
+    private static ServerWorld owFor(ServerPlayerEntity sp) {
+        return (ServerWorld) sp.getEntityWorld();
+    }
+
+    private static boolean isWet(ServerWorld world, BlockPos pos) {
+        int top = world.getTopY(Heightmap.Type.WORLD_SURFACE, pos.getX(), pos.getZ());
+        // 最高非空气方块是水，或该列低于海平面且有水覆盖 → 判定泡水
+        BlockPos waterCheck = new BlockPos(pos.getX(), top - 1, pos.getZ());
+        var fluid = world.getFluidState(waterCheck);
+        return fluid.isIn(net.minecraft.registry.tag.FluidTags.WATER) || pos.getY() < 63;
+    }
+
+    /** 在指定中心周围 maxRadius 内按螺旋圈找干燥陆地（顶面不是水/岩浆、高度 >= 海平面+2） */
+    private static BlockPos findDryLand(ServerWorld world, int centerX, int centerZ, int maxRadius) {
+        int minY = world.getBottomY();
+        // 先检查中心列本身是否干燥
+        for (int r = 0; r <= maxRadius; r += 32) {
+            for (int dx = -r; dx <= r; dx += (r == 0 ? 32 : 32)) {
+                for (int dz = -r; dz <= r; dz += (r == 0 ? 32 : 32)) {
+                    if (r > 0 && Math.abs(dx) != r && Math.abs(dz) != r) continue;
+                    int x = centerX + dx, z = centerZ + dz;
+                    int topY = world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z);
+                    if (topY <= 64 || topY >= 220) continue;
+                    BlockPos topBlock = new BlockPos(x, topY - 1, z);
+                    var st = world.getBlockState(topBlock);
+                    if (st.isAir() || !st.getFluidState().isEmpty()) continue;
+                    if (st.isOf(Blocks.WATER) || st.isOf(Blocks.LAVA)) continue;
+                    // 确认脚下一格也是实心非水方块
+                    if (world.getFluidState(topBlock).isEmpty() && world.getFluidState(new BlockPos(x, topY, z)).isEmpty()) {
+                        return new BlockPos(x, topY, z);
+                    }
+                }
+            }
+        }
+        return null;
     }
 }

@@ -48,7 +48,7 @@ public final class WorldDataStore {
             saveNow(currentKey);
             currentKey = worldKey;
             // 载入该世界的数据
-            loadInto(currentKey);
+            StoreHolder h = loadIntoStandalone(currentKey); StoreHolder prev = stores.putIfAbsent(currentKey, h);
             OreOutlineXray.notifyWorldStoreSwitched();
         }
         return currentKey;
@@ -71,7 +71,18 @@ public final class WorldDataStore {
     public static int cachedWorldCount() { return stores.size(); }
 
     private static StoreHolder holder() {
-        return stores.computeIfAbsent(currentKey, k -> loadInto(k));
+        StoreHolder h = stores.get(currentKey);
+        if (h != null) return h;
+        // 修复：绝不在 computeIfAbsent 内部调用会执行 stores.put 的 loadInto（会抛 Recursive update 崩游戏）！
+        StoreHolder loaded = loadIntoStandalone(currentKey);
+        StoreHolder prev = stores.putIfAbsent(currentKey, loaded);
+        return prev != null ? prev : loaded;
+    }
+
+    private static StoreHolder loadIntoStandalone(String key) {
+        StoreHolder h = new StoreHolder();
+        // 复用 loadInto 中的文件读取逻辑但不写 stores（loadInto 里第 144 行 put 对非 compute 外部调用是安全的，但为彻底隔离单独走本方法）
+        return loadIntoInternal(key, h);
     }
 
     public static void markDirty() {
@@ -137,11 +148,7 @@ public final class WorldDataStore {
     }
 
     @SuppressWarnings("unchecked")
-    private static StoreHolder loadInto(String key) {
-        StoreHolder existing = stores.get(key);
-        if (existing != null) return existing;
-        StoreHolder h = new StoreHolder();
-        stores.put(key, h);
+    private static StoreHolder loadIntoInternal(String key, StoreHolder h) {
         try {
             Path f = DIR.resolve(key + ".json");
             if (!Files.exists(f)) return h;

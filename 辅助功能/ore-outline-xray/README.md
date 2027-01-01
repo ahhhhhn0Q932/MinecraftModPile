@@ -1,3 +1,5 @@
+> 最新版本：`0.1.24` —— 修复切换世界数据时 `WorldDataStore.holder()` 在 `ConcurrentHashMap.computeIfAbsent` 内部嵌套调用 `loadInto` 再执行 `stores.put` 引发的 `IllegalStateException: Recursive update` 致命崩溃。
+
 # OreOutline Xray（矿石线框透视）
 
 > 目标版本：**Minecraft 1.20.1** · 加载器：**Fabric** · 渲染兼容：**Sodium 0.5.x（同时兼容无 Sodium 原版渲染）**
