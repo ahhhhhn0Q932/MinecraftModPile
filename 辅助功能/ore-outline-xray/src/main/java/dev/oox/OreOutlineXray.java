@@ -222,10 +222,6 @@ public class OreOutlineXray implements ClientModInitializer {
             case "TOP_RIGHT" -> { x = sw - w - 6; y = 6; }
             case "BOTTOM_RIGHT" -> { x = sw - w - 6; y = sh - h - 32; }
             case "CENTER" -> { x = (sw - w) / 2; y = (sh - h) / 2; }
-            case "CUSTOM" -> {
-                x = Math.round(config.hudX * sw);
-                y = Math.round(config.hudY * sh);
-            }
             default -> { x = 6; y = 46; }
         }
         x = Math.max(0, Math.min(sw - w, x));

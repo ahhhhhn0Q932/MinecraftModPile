@@ -21,7 +21,6 @@ public final class OoxClothScreen {
 
     public static Screen build(Screen parent) {
         OoxConfig c = OreOutlineXray.config();
-        final boolean[] openHudMove = {false};
 
         ConfigBuilder builder = ConfigBuilder.create()
                 .setParentScreen(parent)
@@ -29,11 +28,6 @@ public final class OoxClothScreen {
                 .setSavingRunnable(() -> {
                     c.save();
                     OreOutlineXray.onConfigChanged();
-                    if (openHudMove[0]) {
-                        openHudMove[0] = false;
-                        net.minecraft.client.MinecraftClient.getInstance()
-                                .setScreen(new OoxHudMoveScreen(parent));
-                    }
                 });
 
         ConfigEntryBuilder eb = builder.entryBuilder();
@@ -51,7 +45,7 @@ public final class OoxClothScreen {
                 .setSaveConsumer(v -> c.mode = v.name()).build());
         general.addEntry(basic.build());
 
-        SubCategoryBuilder hud = sub(eb, "HUD 状态栏设置", "左上/右下位置、自由拖动、黑底开关");
+        SubCategoryBuilder hud = sub(eb, "HUD 状态栏设置", "开关、背景与预设位置");
         hud.add(eb.startBooleanToggle(Text.literal("显示 HUD"), c.showHud)
                 .setDefaultValue(true)
                 .setSaveConsumer(v -> c.showHud = v).build());
@@ -61,9 +55,6 @@ public final class OoxClothScreen {
         hud.add(eb.startEnumSelector(Text.literal("HUD 预设位置"), HudPos.class, HudPos.of(c.hudPos))
                 .setDefaultValue(HudPos.TOP_LEFT)
                 .setSaveConsumer(v -> c.hudPos = v.name()).build());
-        hud.add(eb.startBooleanToggle(Text.literal("打开自由拖动界面（保存后进入）"), false)
-                .setTooltip(Text.literal("开启并保存后进入拖动界面，可拖到任意位置并自动吸附边缘"))
-                .setSaveConsumer(v -> { if (v) openHudMove[0] = true; }).build());
         general.addEntry(hud.build());
 
         // ==================== 2. 外观与渲染 ====================
@@ -207,10 +198,10 @@ public final class OoxClothScreen {
     }
 
     public enum HudPos {
-        TOP_LEFT, BOTTOM_LEFT, TOP_RIGHT, BOTTOM_RIGHT, CENTER, CUSTOM;
+        TOP_LEFT, BOTTOM_LEFT, TOP_RIGHT, BOTTOM_RIGHT, CENTER;
 
         static HudPos of(String s) {
-            if (s == null) return TOP_LEFT;
+            if (s == null || "CUSTOM".equals(s)) return TOP_LEFT;
             try { return HudPos.valueOf(s); } catch (Exception e) { return TOP_LEFT; }
         }
 
@@ -222,7 +213,6 @@ public final class OoxClothScreen {
                 case TOP_RIGHT -> "右上角";
                 case BOTTOM_RIGHT -> "右下角";
                 case CENTER -> "屏幕居中";
-                case CUSTOM -> "自由位置（自定义）";
             };
         }
     }

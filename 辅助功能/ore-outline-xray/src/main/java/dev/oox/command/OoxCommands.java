@@ -169,11 +169,6 @@ public final class OoxCommands {
                                         ctx.getSource().sendFeedback(Text.literal("[OOX] 边框/面=" + m));
                                         return 1;
                                     })))
-                    .then(ClientCommandManager.literal("hudmove").executes(ctx -> {
-                        net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
-                        mc.setScreen(new dev.oox.compat.OoxHudMoveScreen(mc.currentScreen));
-                        return 1;
-                    }))
                     .then(ClientCommandManager.literal("hudbg").executes(ctx -> {
                         OoxConfig c = OreOutlineXray.config();
                         c.hudBackground = !c.hudBackground;
