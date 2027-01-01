@@ -71,6 +71,13 @@ public final class GeoTerrainMapRenderer {
     private static int clamp(int v) { return Math.max(0, Math.min(255, v)); }
 
     private static int[] biomeColor(String k, int h) {
+        if (k.endsWith("_ocean")) {
+            if (k.contains("frozen")) return new int[]{150, 195, 225};
+            if (k.contains("cold")) return new int[]{35, 82, 135};
+            if (k.contains("warm")) return new int[]{38, 138, 178};
+            if (k.contains("lukewarm")) return new int[]{32, 120, 168};
+            return k.startsWith("deep") ? new int[]{21, 62, 116} : new int[]{43, 107, 176};
+        }
         if (h < 62) return new int[]{21, 62, 116};
         if (h < 64) return new int[]{43, 107, 176};
         switch (k) {

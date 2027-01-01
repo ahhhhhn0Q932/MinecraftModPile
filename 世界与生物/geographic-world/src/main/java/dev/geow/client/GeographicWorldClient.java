@@ -78,10 +78,10 @@ public class GeographicWorldClient implements ClientModInitializer {
             boolean debug = dev.geow.GeoConfig.get().hudDebugMode;
             String l1 = String.format("%.1f°%s Y%d(%d) %s 日%.0f°", Math.abs(phi), dir, (int) mc.player.getY(), groundY, season, sunAlt);
             long seed = dev.geow.worldgen.GeoSeedHolder.getSeed();
-            String diag = dev.geow.worldgen.biome.GeoBiomeSource.diagnose((int) x, (int) z, seed, p.cycleL, p.spawnLatDeg);
-            String key = diag.substring(diag.lastIndexOf(' ') + 1);
-            String l2 = dev.geow.worldgen.biome.GeoBiomeSource.naturalBandCN(key) + "·" + key;
-            String l3 = diag.substring(0, diag.lastIndexOf(' '));
+            var gs = dev.geow.worldgen.biome.GeoBiomeSource.sampleFull((int) x, (int) z, seed, p.cycleL, p.spawnLatDeg, p.yearDays, p.obliquityDeg, doy);
+            String key = gs.biomeKey();
+            String l2 = dev.geow.worldgen.biome.GeoBiomeSource.naturalBandCN(key) + "·" + gs.climateType();
+            String l3 = String.format("T%.1f°C P%.0fmm 风(%.1f,%.1f)", gs.tMean(), gs.precipMm(), gs.windX(), gs.windZ());
             int cellX = (int) Math.floor(x / 3000.0), cellZ = (int) Math.floor(z / 3000.0);
             var cell = dev.geow.geo.PlateMath.plateAt(cellX, cellZ, 3000.0, seed);
             String l4 = String.format("单元(%d,%d) %s 基Y%.0f", cellX, cellZ, cell.oceanic() ? "洋壳" : "陆壳", cell.baseHeightY());

@@ -52,67 +52,45 @@ public final class PlateMath {
 
         /** 板块高度骨架：构造边界挤压成山、拉张成中脊/裂谷、洋陆汇聚出海沟。 */
     public static PlateFieldSample samplePlateSkeleton(double x, double z, long seed, double cellSize) {
-            // 对周围 3×3 板块单元按高斯核做平滑加权（核带宽 sigma 与 cellSize 比例保证跨板块交界处连续过渡，无单元边界跳变）
-            int cx = (int) Math.floor(x / cellSize), cz = (int) Math.floor(z / cellSize);
-            double sigma = cellSize * 0.95, inv2sig = 1.0 / (2.0 * sigma * sigma);
-            double wSum = 0, hSum = 0, oSum = 0, vxSum = 0, vzSum = 0;
-            for (int dx = -3; dx <= 3; dx++) {
-                for (int dz = -3; dz <= 3; dz++) {
-                    PlateCell p = plateAt(cx + dx, cz + dz, cellSize, seed);
-                    double w = Math.exp(-((p.cx() - x) * (p.cx() - x) + (p.cz() - z) * (p.cz() - z)) * inv2sig);
-                    wSum += w; hSum += w * p.baseHeightY(); oSum += w * (p.oceanic() ? 1 : 0);
-                    vxSum += w * p.vx(); vzSum += w * p.vz();
-                }
+        int cx = (int) Math.floor(x / cellSize), cz = (int) Math.floor(z / cellSize);
+        double sigma = cellSize * 0.85, inv2sig = 1.0 / (2.0 * sigma * sigma);
+        double wSum = 0, hSum = 0, oSum = 0;
+        double dvxdx = 0, dvxdz = 0, dvzdx = 0, dvzdz = 0; // 速度场梯度张量（散度=挤压/拉张，无边界跳变）
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                PlateCell p = plateAt(cx + dx, cz + dz, cellSize, seed);
+                double rx = p.cx() - x, rz = p.cz() - z;
+                double r2 = rx * rx + rz * rz;
+                double w = Math.exp(-r2 * inv2sig);
+                wSum += w; hSum += w * p.baseHeightY(); oSum += w * (p.oceanic() ? 1 : 0);
+                // 平滑梯度近似：v 与位移 r 的外积加权（∇v ≈ -2∑ w·v⊗r / (2σ²wSum)，连续无跳变）
+                double c = w / (sigma * sigma);
+                dvxdx += c * p.vx() * (-rx); // 注意 ∇(f) 在固定点公式见下修正
+                dvzdz += c * p.vz() * (-rz);
             }
-            double baseH = hSum / wSum, oceanFrac = oSum / wSum; // oceanFrac ∈ [0,1] 连续海陆度
-            // 连续边界场：对 5×5 板块按「距离 softmax」加权所有板块对的挤压/拉张，
-            // 消除最近两板块在 Voronoi 边界突然换对导致的抬升跳变（刀切陡崖/多边形色块根源）。
-            java.util.List<PlateCell> cells = new java.util.ArrayList<>(25);
-            for (int dx = -2; dx <= 2; dx++)
-                for (int dz = -2; dz <= 2; dz++)
-                    cells.add(plateAt(cx + dx, cz + dz, cellSize, seed));
-            double beta = 2.0 / cellSize;
-            double[] dw = new double[cells.size()];
-            double dmin = Double.MAX_VALUE;
-            for (int i = 0; i < cells.size(); i++) {
-                PlateCell c = cells.get(i);
-                dw[i] = Math.hypot(c.cx() - x, c.cz() - z);
-                dmin = Math.min(dmin, dw[i]);
-            }
-            double wsum = 0;
-            for (int i = 0; i < cells.size(); i++) { dw[i] = Math.exp(-(dw[i] - dmin) * beta); wsum += dw[i]; }
-            for (int i = 0; i < cells.size(); i++) dw[i] /= wsum;
-            double conv = 0, edgeDist = 0;
-            for (int i = 0; i < cells.size(); i++) {
-                for (int j = i + 1; j < cells.size(); j++) {
-                    double w = dw[i] * dw[j];
-                    if (w < 1e-4) continue;
-                    PlateCell a = cells.get(i), b = cells.get(j);
-                    double ddx = b.cx() - a.cx(), ddz = b.cz() - a.cz();
-                    double len = Math.hypot(ddx, ddz);
-                    if (len < 1e-6) continue;
-                    double rel = ((b.vx() - a.vx()) * ddx + (b.vz() - a.vz()) * ddz) / len;
-                    conv += w * Math.max(-1.2, Math.min(1.2, -rel));
-                    edgeDist += w * Math.abs(dw[i] - dw[j]) * cellSize * 0.5;
-                }
-            }
-            double width = 850.0;
-            double decay = Math.exp(-edgeDist / width);
-            double h = baseH;
-            if (conv > 0.05) {
-                double landSideFactor = 1.0 - oceanFrac * 0.75;
-                double oceanSideTrench = Math.exp(-(edgeDist * edgeDist) / (140.0 * 140.0));
-                h -= 26.0 * oceanSideTrench * (0.4 + 0.6 * oceanFrac) * conv;
-                h += 175.0 * conv * decay * landSideFactor;
-            } else if (conv < -0.05) {
-                double riftDepth = 16.0 * Math.exp(-edgeDist / 90.0) * Math.abs(conv);
-                h -= riftDepth * (1.0 - oceanFrac * 0.4);
-                if (oceanFrac > 0.5) h += 14.0 * Math.exp(-edgeDist / 80.0) * Math.abs(conv);
-            }
-            h += 7.0 * fbm2(x / 180.0, z / 180.0, seed + 77, 3);
-            h = Math.max(SEA_MIN_Y + TRENCH_MIN_Y_GUARD, h);
-            return new PlateFieldSample(h, edgeDist, conv, oceanFrac > 0.5);
         }
+        // 标准高斯核梯度公式：∂f/∂x = (1/wSum) ∑ w_i * f_i * (-(x - p.cx_i))/σ²，上面已累加 (-rx) 即 (x-p.cx)，方向取正即 ∂vx/∂x 直接和
+        dvxdx = dvxdx / wSum; dvzdz = dvzdz / wSum;
+        double div = dvxdx + dvzdz; // 负值=挤压（水平辐合），正值=拉张（辐散）
+        double baseH = hSum / wSum, oceanFrac = oSum / wSum;
+
+        // 连续挤压强度（散度量级约 ±0.0005，归一化到 ~1）
+        double conv = Math.max(-1.2, Math.min(1.2, -div * 2400.0));
+        double h = baseH;
+        // 局部低频扰动（让造山带宽度自然变化，不出现同心圆）
+        double perturb = fbm2(x / 600.0, z / 600.0, seed + 33, 2);
+        conv = Math.max(-1.2, Math.min(1.2, conv + perturb * 0.22));
+        if (conv > 0.05) {
+            double landSideFactor = 1.0 - oceanFrac * 0.7;
+            h += 150.0 * conv * landSideFactor;
+        } else if (conv < -0.05) {
+            h -= 32.0 * Math.abs(conv) * (1.0 - oceanFrac * 0.5);
+            if (oceanFrac > 0.5) h += 18.0 * Math.abs(conv);
+        }
+        h += 7.0 * fbm2(x / 180.0, z / 180.0, seed + 77, 3);
+        h = Math.max(SEA_MIN_Y + TRENCH_MIN_Y_GUARD, h);
+        return new PlateFieldSample(h, 0, conv, oceanFrac > 0.5);
+    }
 
     /** 计算某列表面 Y 高度（纯骨架；均衡档最高 Y ≤ 512 时把极高峰夹紧在预设高度上限内）。 */
     public static double surfaceHeightY(double x, double z, long seed, double minY, double maxY) {

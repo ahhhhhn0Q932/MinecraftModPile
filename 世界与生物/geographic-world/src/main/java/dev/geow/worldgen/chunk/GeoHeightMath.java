@@ -48,7 +48,7 @@ public final class GeoHeightMath {
             double headroom = Math.max(0.0, (maxY - 240.0));
             double span = 150.0 + headroom * (0.72 * strength);
             double t = 1.0 - Math.exp(-excess / 95.0);
-            h = 68.0 + span * Math.pow(t, 1.35);
+            h = 68.0 + span * Math.pow(t, 1.55);
         }
         return Math.max(minY + 6, Math.min(maxY - 4, h));
     }
