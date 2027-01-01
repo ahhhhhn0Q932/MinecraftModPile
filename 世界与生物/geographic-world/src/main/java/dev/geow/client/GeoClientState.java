@@ -18,6 +18,8 @@ public final class GeoClientState {
         return active != null ? active : GeoWorldParams.fromGlobalConfig();
     }
 
+    public static GeoWorldParams getActiveOrNull() { return active; }
+
     public static void setSynced(GeoWorldParams p) { active = p; }
 
     public static void register() {

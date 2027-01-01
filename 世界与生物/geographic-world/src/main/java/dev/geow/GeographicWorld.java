@@ -13,7 +13,7 @@ import org.slf4j.LoggerFactory;
 /** 主入口：参数 NBT 持久化锁定、网络同步与地理命令。 */
 public class GeographicWorld implements ModInitializer {
     public static final String MOD_ID = "geographic_world";
-    public static final String VERSION = "0.4.0";
+    public static final String VERSION = "0.4.1";
     public static final Logger LOGGER = LoggerFactory.getLogger("GeographicWorld");
 
     @Override
@@ -23,6 +23,22 @@ public class GeographicWorld implements ModInitializer {
         LOGGER.info("[GeographicWorld] v{} 已加载 | 默认 L={} 一年={}天 Y顶={}", VERSION, c.cycleL, c.yearDays, c.worldHeightTop);
 
         GeoWorldState.registerNetworking();
+        ServerLifecycleEvents.SERVER_STARTING.register(dev.geow.weather.GeoWeatherField::bindServer);
+        // 天气窗口按全球季节与雨带比例调节：夏季风季雨期更频繁，冬季副高季节偏干；雨强保持原版节拍
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (!GeoConfig.get().geoWeatherEnabled) return;
+            if (server.getTicks() % 1200 != 0) return;
+            var ow = server.getOverworld();
+            if (ow == null) return;
+            if (!(ow.getChunkManager().getChunkGenerator() instanceof dev.geow.worldgen.chunk.GeoChunkGenerator)) return;
+            long tod = ow.getTimeOfDay();
+            double doy = ((tod / 24000) % 96 + 96) % 96;
+            double wetSeasonFactor = 0.65 + 0.35 * Math.sin(2 * Math.PI * doy / 96.0);
+            Object props = ow.getLevelProperties();
+            if (props instanceof net.minecraft.world.level.ServerWorldProperties swp && ow.isRaining()) {
+                swp.setRainTime(Math.max(swp.getRainTime(), (int) (1800 * wetSeasonFactor)));
+            }
+        });
 
         // 注册地理群系源与区块生成器 Codec（走数据包/世界预设启用，原版预设完全不受影响）
         net.minecraft.registry.Registry.register(

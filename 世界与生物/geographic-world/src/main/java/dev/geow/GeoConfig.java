@@ -31,6 +31,7 @@ public final class GeoConfig {
     public boolean uiAnimationsEnabled = true;
     public boolean hudAutoAvoid = true;
     public boolean hudDebugMode = false;
+    public boolean geoWeatherEnabled = true;
     public boolean defaultToGeoWorldPreset = true;
 
     public double zOffset() {
