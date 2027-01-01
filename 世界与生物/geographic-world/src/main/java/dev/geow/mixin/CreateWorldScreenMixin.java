@@ -36,6 +36,28 @@ public abstract class CreateWorldScreenMixin {
         });
         ((IScreenAccessor) self).geow$addDrawableOnly(b);
         ((IScreenAccessor) self).geow$addSelectableOnly(b);
+
+        // 默认选中「更地理的世界」预设（可在配置关闭 defaultToGeoWorldPreset；用户仍可手动切换回原版默认）
+        if (dev.geow.GeoConfig.get().defaultToGeoWorldPreset && worldCreator != null) {
+            try {
+                var holder = worldCreator.getGeneratorOptionsHolder();
+                var presetReg = holder.getCombinedRegistryManager()
+                        .get(net.minecraft.registry.RegistryKeys.WORLD_PRESET);
+                var key = net.minecraft.registry.RegistryKey.of(net.minecraft.registry.RegistryKeys.WORLD_PRESET,
+                        new net.minecraft.util.Identifier("geographic_world", "geographic"));
+                presetReg.getEntry(key).ifPresent(entry -> {
+                    for (var wt : worldCreator.getNormalWorldTypes()) {
+                        if (wt.preset() != null && wt.preset() == entry) {
+                            worldCreator.setWorldType(wt);
+                            return;
+                        }
+                    }
+                    worldCreator.setWorldType(new net.minecraft.client.gui.screen.world.WorldCreator.WorldType(entry));
+                });
+            } catch (Throwable t) {
+                dev.geow.GeographicWorld.LOGGER.warn("[GeographicWorld] 默认世界类型自动切换跳过: {}", t.toString());
+            }
+        }
     }
 
     @Inject(method = "createLevel", at = @At("HEAD"), remap = true)

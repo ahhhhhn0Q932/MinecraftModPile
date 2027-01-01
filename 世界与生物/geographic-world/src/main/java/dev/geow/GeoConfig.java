@@ -27,6 +27,8 @@ public final class GeoConfig {
     public boolean physicalWindEnabled = true;
     public int hudPresetPos = 0;
     public boolean hudOpaqueBackground = true;
+    public boolean uiAnimationsEnabled = true;
+    public boolean defaultToGeoWorldPreset = true;
 
     public double zOffset() {
         return (cycleL / (2.0 * Math.PI)) * Math.asin(Math.max(-1.0, Math.min(1.0, spawnLatDeg / 90.0)));

@@ -24,6 +24,8 @@ public class GeoWorldSettingsScreen extends Screen {
     private int previewVersion = 0;
     private final int[] previewColors = new int[96 * 64];
     private boolean previewDirty = true;
+    private ButtonWidget btnPhys, btnOre, btnHeight, btnAnim;
+    private final List<SliderWidget> sliders = new ArrayList<>();
 
     public GeoWorldSettingsScreen(Screen parent, GeoWorldParams params) {
         super(Text.literal("地理世界参数设置"));
@@ -43,36 +45,50 @@ public class GeoWorldSettingsScreen extends Screen {
 
         // 左侧滑块列（左对齐）
         int lx = Math.max(18, cx - 240);
-        addDrawableChild(makeSlider(lx, y, "纬度循环周期 L", p.cycleL, 120000, 240000, v -> { p.cycleL = Math.round(v); previewDirty = true; }));
-        addDrawableChild(makeSlider(lx, y + 32, "出生纬度", p.spawnLatDeg, -45.0, 45.0, v -> { p.spawnLatDeg = round1(v); previewDirty = true; }));
-        addDrawableChild(makeSlider(lx, y + 64, "一年游戏天数", p.yearDays, 48.0, 192.0, v -> { p.yearDays = Math.round(v); previewDirty = true; }));
-        addDrawableChild(makeSlider(lx, y + 96, "黄赤交角 ε", p.obliquityDeg, 0.0, 40.0, v -> { p.obliquityDeg = round2(v); previewDirty = true; }));
-        addDrawableChild(makeSlider(lx, y + 128, "山系强度", p.plateStrength, 0.4, 1.8, v -> { p.plateStrength = round2(v); previewDirty = true; }));
+        sliders.clear();
+        sliders.add(addDrawableChild(makeSlider(lx, y, "纬度循环周期 L", p.cycleL, 120000, 240000, v -> { p.cycleL = Math.round(v); previewDirty = true; })));
+        sliders.add(addDrawableChild(makeSlider(lx, y + 32, "出生纬度", p.spawnLatDeg, -45.0, 45.0, v -> { p.spawnLatDeg = round1(v); previewDirty = true; })));
+        sliders.add(addDrawableChild(makeSlider(lx, y + 64, "一年游戏天数", p.yearDays, 48.0, 192.0, v -> { p.yearDays = Math.round(v); previewDirty = true; })));
+        sliders.add(addDrawableChild(makeSlider(lx, y + 96, "黄赤交角 ε", p.obliquityDeg, 0.0, 40.0, v -> { p.obliquityDeg = round2(v); previewDirty = true; })));
+        sliders.add(addDrawableChild(makeSlider(lx, y + 128, "山系强度", p.plateStrength, 0.4, 1.8, v -> { p.plateStrength = round2(v); previewDirty = true; })));
 
         // 右侧参数开关列
         int rx = Math.min(width - 200, cx + 36);
-        addDrawableChild(AnimButton.of(rx, y, 180, 22, Text.literal(""), b -> {
+        btnPhys = addDrawableChild(AnimButton.of(rx, y, 180, 22, physLabel(), b -> {
             p.physicalWindEnabled = !p.physicalWindEnabled;
             b.setMessage(physLabel());
-        })).setMessage(physLabel());
+        }));
 
-        addDrawableChild(AnimButton.of(rx, y + 32, 180, 22, Text.literal(""), b -> {
+        btnOre = addDrawableChild(AnimButton.of(rx, y + 30, 180, 22, oreLabel(), b -> {
             p.oreGeoEnabled = !p.oreGeoEnabled;
             b.setMessage(oreLabel());
-        })).setMessage(oreLabel());
+        }));
 
-        addDrawableChild(AnimButton.of(rx, y + 64, 180, 22, Text.literal("高度上限档位: Y=" + p.worldHeightTop), b -> {
+        btnHeight = addDrawableChild(AnimButton.of(rx, y + 60, 180, 22, Text.literal(heightLabel()), b -> {
             int[] tops = {448, 512, 576, 640};
             int idx = 0;
             for (int i = 0; i < tops.length; i++) if (Math.abs(tops[i] - p.worldHeightTop) < 2) idx = i;
             p.worldHeightTop = tops[(idx + 1) % tops.length];
-            b.setMessage(Text.literal("高度上限档位: Y=" + p.worldHeightTop));
+            b.setMessage(Text.literal(heightLabel()));
         }));
 
-        addDrawableChild(AnimButton.of(rx, y + 96, 180, 22, Text.literal("套用性能推荐预设"), b -> {
-            p.cycleL = 180000; p.spawnLatDeg = 40.0; p.yearDays = 96; p.obliquityDeg = 23.44;
-            p.plateStrength = 1.0; p.worldHeightTop = 576; p.physicalWindEnabled = true;
-            MinecraftClientHolder.reinit(this);
+        btnAnim = addDrawableChild(AnimButton.of(rx, y + 90, 180, 22, Text.literal(animLabel()), b -> {
+            dev.geow.GeoConfig.get().uiAnimationsEnabled = !dev.geow.GeoConfig.get().uiAnimationsEnabled;
+            dev.geow.GeoConfig.get().save();
+            b.setMessage(Text.literal(animLabel()));
+        }));
+
+        addDrawableChild(AnimButton.of(rx, y + 124, 180, 22, Text.literal("套用推荐均衡预设"), b -> {
+            p.cycleL = 180000;
+            p.spawnLatDeg = 40.0;
+            p.yearDays = 96;
+            p.obliquityDeg = 23.44;
+            p.plateStrength = 1.0;
+            p.landFraction = 0.45;
+            p.worldHeightTop = 576;
+            p.physicalWindEnabled = true;
+            // 就地刷新本页所有控件文字与滑块位置，不销毁页面 → 点击立即有明显反馈
+            refreshControlsInPlace();
         }));
 
         // 世界种子输入（供预览与锁种参考）
@@ -87,14 +103,32 @@ public class GeoWorldSettingsScreen extends Screen {
         addDrawableChild(AnimButton.of(cx + 6, by, 116, 24, Text.literal("放弃更改"), b -> applyAndClose(false))).setMessage(Text.literal("放弃更改"));
     }
 
-    private static void reinitHelper(Screen s) { if (s instanceof GeoWorldSettingsScreen g) g.rebuildSlidersNow(); }
-    private void rebuildSlidersNow() {
-        clearChildren();
-        init();
+    private String heightLabel() { return "高度上限档位: Y=" + p.worldHeightTop; }
+    private String animLabel() {
+        return "界面动画: " + (dev.geow.GeoConfig.get().uiAnimationsEnabled ? "开" : "关");
     }
 
-    private static final class MinecraftClientHolder {
-        static void reinit(GeoWorldSettingsScreen s) { s.rebuildSlidersNow(); }
+    private void refreshControlsInPlace() {
+        // 同步滑块位置与文字（SliderWidget 构造传入归一化位置）
+        double[] vals = {p.cycleL, p.spawnLatDeg, p.yearDays, p.obliquityDeg, p.plateStrength};
+        double[] mins = {120000, -45.0, 48.0, 0.0, 0.4};
+        double[] maxs = {240000, 45.0, 192.0, 40.0, 1.8};
+        String[] names = {"纬度循环周期 L", "出生纬度", "一年游戏天数", "黄赤交角 ε", "山系强度"};
+        for (int i = 0; i < sliders.size() && i < vals.length; i++) {
+            SliderWidget sl = sliders.get(i);
+            double norm = (vals[i] - mins[i]) / (maxs[i] - mins[i]);
+            try {
+                java.lang.reflect.Field f = net.minecraft.client.gui.widget.SliderWidget.class.getDeclaredField("value");
+                f.setAccessible(true);
+                f.setDouble(sl, Math.max(0.0, Math.min(1.0, norm)));
+            } catch (Exception e) { /* 反射失败退化为重建 */ }
+            sl.setMessage(Text.literal(names[i] + ": " + String.format("%.1f", vals[i])));
+        }
+        btnPhys.setMessage(physLabel());
+        btnOre.setMessage(oreLabel());
+        btnHeight.setMessage(Text.literal(heightLabel()));
+        btnAnim.setMessage(Text.literal(animLabel()));
+        previewDirty = true;
     }
 
     private static double round1(double v) { return Math.round(v * 10.0) / 10.0; }
@@ -195,8 +229,9 @@ public class GeoWorldSettingsScreen extends Screen {
     public void render(DrawContext ctx, int mouseX, int mouseY, float delta) {
         // 整页不透明实色背景（禁止半透明叠加）
         ctx.fill(0, 0, width, height, 0xFF17191D);
-        float elapsed = (System.currentTimeMillis() - renderOpenMs) / 220.0f;
-        float t = Math.min(1.0f, Math.max(0.0f, elapsed));
+        float t = dev.geow.GeoConfig.get().uiAnimationsEnabled
+                ? Math.min(1.0f, Math.max(0.0f, (System.currentTimeMillis() - renderOpenMs) / 220.0f))
+                : 1.0f;
         float slideY = (1.0f - t) * 24.0f;
 
         ctx.getMatrices().push();
@@ -211,7 +246,9 @@ public class GeoWorldSettingsScreen extends Screen {
 
         // 纬度提示卡
         ctx.drawTextWithShadow(textRenderer, "提示：z=0 纬度 = " + String.format("%.1f", p.spawnLatDeg) + "°，向北 Z 减小纬度升高", 16, height - 50, 0x99D6FF);
-        super.render(ctx, mouseX, mouseY, delta);
+        for (net.minecraft.client.gui.Element el : this.children()) {
+            if (el instanceof net.minecraft.client.gui.Drawable d) d.render(ctx, mouseX, mouseY, delta);
+        }
         ctx.getMatrices().pop();
     }
 
@@ -234,11 +271,9 @@ public class GeoWorldSettingsScreen extends Screen {
         }
         @Override
         public void renderButton(DrawContext ctx, int mouseX, int mouseY, float delta) {
-            float pressScale = (pressedAt > 0 && System.currentTimeMillis() - pressedAt < 160) ? 0.92f : 1.0f;
             super.renderButton(ctx, mouseX, mouseY, delta);
-            if (pressScale < 1.0f) {
-                int inset = 2;
-                ctx.fill(getX() + inset, getY() + inset, getX() + getWidth() - inset, getY() + getHeight() - inset, 0x442F6BFF);
+            if (dev.geow.GeoConfig.get().uiAnimationsEnabled && pressedAt > 0 && System.currentTimeMillis() - pressedAt < 180) {
+                ctx.fill(getX() + 2, getY() + 2, getX() + getWidth() - 2, getY() + getHeight() - 2, 0x553B82F6);
             }
         }
     }

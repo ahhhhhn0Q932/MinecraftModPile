@@ -1,6 +1,8 @@
 {
-  "replace": false,
+  "replace": true,
   "values": [
-    "geographic_world:geographic"
+    "geographic_world:geographic",
+    "#minecraft:normal",
+    "minecraft:debug_all_block_states"
   ]
 }

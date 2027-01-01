@@ -1,3 +1,6 @@
 {
-  "modmenu.nameTranslation.geographic_world": "Geographic World"
+  "modmenu.nameTranslation.geographic_world": "更地理的世界 (Geographic World)",
+  "generator.geographic_world.geographic": "Geographic World",
+  "generator.geographic_world.geographic.info": "Tectonic continents, latitude climate zones and shifting pressure belts",
+  "world_preset.geographic_world.geographic": "Geographic World"
 }

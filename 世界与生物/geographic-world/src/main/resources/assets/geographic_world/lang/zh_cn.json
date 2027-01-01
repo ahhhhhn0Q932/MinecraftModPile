@@ -1,3 +1,6 @@
 {
-  "modmenu.nameTranslation.geographic_world": "更地理的世界"
+  "modmenu.nameTranslation.geographic_world": "更地理的世界",
+  "generator.geographic_world.geographic": "更地理的世界",
+  "generator.geographic_world.geographic.info": "板块骨架大陆、纬度气候带与移动气压带地形",
+  "world_preset.geographic_world.geographic": "更地理的世界"
 }

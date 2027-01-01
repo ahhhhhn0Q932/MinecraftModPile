@@ -20,6 +20,8 @@ public final class ClothConfigBridge {
         boolean[] oreGeo = {cfg.oreGeoEnabled};
         boolean[] physWind = {cfg.physicalWindEnabled};
         boolean[] hudBg = {cfg.hudOpaqueBackground};
+        boolean[] anim = {cfg.uiAnimationsEnabled};
+        boolean[] defGeo = {cfg.defaultToGeoWorldPreset};
         Integer[] hudPos = {cfg.hudPresetPos};
 
         general.addEntry(eb.startIntSlider(Text.literal("世界高度上限档位（448/512/576/640）"), cfg.worldHeightTop, 448, 640)
@@ -30,6 +32,10 @@ public final class ClothConfigBridge {
                 .setDefaultValue(false).setSaveConsumer(v -> oreGeo[0] = v).build());
         general.addEntry(eb.startEnumSelector(Text.literal("纬度 HUD 预设位置（仅 5 个预设，不拖动）"), HudPosOption.class, HudPosOption.values()[cfg.hudPresetPos])
                 .setSaveConsumer(v -> hudPos[0] = v.ordinal()).build());
+        general.addEntry(eb.startBooleanToggle(Text.literal("创建新世界默认选中「更地理的世界」预设"), defGeo[0])
+                .setDefaultValue(true).setSaveConsumer(v -> defGeo[0] = v).build());
+        general.addEntry(eb.startBooleanToggle(Text.literal("界面动画（入场滑入与按钮点击反馈）"), anim[0])
+                .setDefaultValue(true).setSaveConsumer(v -> anim[0] = v).build());
         general.addEntry(eb.startBooleanToggle(Text.literal("HUD 实色不透明背景"), hudBg[0])
                 .setDefaultValue(true).setSaveConsumer(v -> hudBg[0] = v).build());
 
@@ -37,6 +43,8 @@ public final class ClothConfigBridge {
             cfg.oreGeoEnabled = oreGeo[0];
             cfg.physicalWindEnabled = physWind[0];
             cfg.hudOpaqueBackground = hudBg[0];
+            cfg.uiAnimationsEnabled = anim[0];
+            cfg.defaultToGeoWorldPreset = defGeo[0];
             cfg.hudPresetPos = hudPos[0];
             cfg.save();
         });
